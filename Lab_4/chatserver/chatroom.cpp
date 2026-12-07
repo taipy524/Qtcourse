@@ -293,7 +293,12 @@ void ChatRoom::sendTo(int sessionId, const QJsonObject &frame)
     const auto it = m_sessions.constFind(sessionId);
     if (it == m_sessions.constEnd())
         return;
-    it.value().outbox->post(ChatProtocol::encodeFrame(frame));
+    if (it.value().outbox->post(ChatProtocol::encodeFrame(frame)))
+        return;
+    if (!it.value().outbox->isClosing()) {
+        log(QStringLiteral("[警告] #%1 发送队列积压，主动断开该客户端").arg(sessionId));
+        it.value().outbox->requestClose();
+    }
 }
 
 void ChatRoom::sendError(int sessionId, const QString &code, const QString &text)
@@ -306,8 +311,14 @@ void ChatRoom::broadcast(const QJsonObject &frame)
 {
     const QByteArray payload = ChatProtocol::encodeFrame(frame);
     for (const Session &session : m_sessions) {
-        if (session.loggedIn)
-            session.outbox->post(payload);
+        if (!session.loggedIn)
+            continue;
+        if (session.outbox->post(payload))
+            continue;
+        if (!session.outbox->isClosing()) {
+            log(QStringLiteral("[警告] %1 的发送队列积压，主动断开该客户端").arg(session.name));
+            session.outbox->requestClose();
+        }
     }
 }
 

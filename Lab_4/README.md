@@ -111,7 +111,7 @@ mingw32-make -j4
 | `ServerWindow`、`ChatServer`、`ChatRoom`、日志缓冲 | 主线程 | accept、用户表、消息路由、界面刷新 |
 | `ConnectionTask`（QRunnable） | 由 QThreadPool 调用 `run()` | 仅负责在工作线程创建并运行 `SessionWorker` |
 | `SessionWorker`、`QTcpSocket`、`QTimer` | 线程池工作线程 | 读数据、解析 JSON、写 socket；内部运行 `QEventLoop` |
-| `Outbox`（`QMutex` + `QByteArray`） | 主线程与工作线程共享 | 主线程投递待发字节，工作线程定时取出写 socket |
+| `Outbox`（`QMutex` + `QSemaphore` + `QByteArray`） | 主线程与工作线程共享 | 主线程投递待发字节，工作线程定时取出写 socket；信号量限制积压条数 |
 | `ChatClient`、所有窗口 | 客户端主线程 | 非阻塞 socket，UI 不被网络 I/O 阻塞 |
 
 关键设计：
@@ -124,6 +124,9 @@ mingw32-make -j4
    使用队列连接（`Qt::QueuedConnection`），携带 `QJsonObject`（已注册元类型）。
 4. 主线程 → 工作线程：不跨线程调用对象，只把 `QByteArray` 放进 `Outbox`；
    工作线程每 15 ms 取出并写入 socket。关闭时先发完队列再退出。
+   `Outbox` 用 `QMutex` 保护缓冲区，用 `QSemaphore` 统计空闲槽位：
+   每个连接最多排队 512 条报文，客户端长期不读导致积压时服务器主动断开它，
+   避免主线程被慢客户端拖住（背压）。
 5. `ChatRoom` 的所有状态只在主线程访问，因此 `QHash`、序号、用户索引无需加锁。
 6. 线程池满（`tryStart` 失败）时立即向新连接回 `busy` 错误并断开，避免无限排队。
 7. 客户端使用非阻塞 `QTcpSocket`，GUI 线程只处理信号，不会因收发卡死。
@@ -239,6 +242,8 @@ client_tests   :  7 passed, 0 failed
 - 服务端停止/断开全部时会等待工作线程退出（最多 3 秒），此期间界面短暂阻塞；
   正常情况下几十毫秒内完成。
 - 自动重连为固定间隔（3 秒）无限重试，直到用户主动退出或登录被拒。
+- 每个连接的发送队列上限为 512 条，超过后服务器主动断开该慢客户端（背压），
+  正常聊天和压力测试（150 条并发）不会触发。
 - 广播/私聊日志会记录原始 JSON（便于实验报告分析并发与异常），
   长时间运行时日志文件会持续增长。
 - 本仓库当前只包含代码与测试，实验报告和演示视频另行完成。
