@@ -6,7 +6,6 @@
 class QLabel;
 class QLineEdit;
 class QPushButton;
-class QSpinBox;
 
 class LoginPage : public QWidget
 {
@@ -20,7 +19,7 @@ public:
     void clearError();
 
 signals:
-    void loginRequested(const QString &host, quint16 port, const QString &nickname);
+    void loginRequested(const QString &host, const QString &nickname);
 
 private slots:
     void submit();
@@ -29,7 +28,6 @@ private:
     void loadSettings();
 
     QLineEdit *m_hostEdit = nullptr;
-    QSpinBox *m_portSpin = nullptr;
     QLineEdit *m_nameEdit = nullptr;
     QPushButton *m_loginButton = nullptr;
     QLabel *m_statusLabel = nullptr;

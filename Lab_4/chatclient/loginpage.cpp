@@ -9,7 +9,6 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSettings>
-#include <QSpinBox>
 #include <QVBoxLayout>
 
 LoginPage::LoginPage(QWidget *parent)
@@ -42,7 +41,7 @@ LoginPage::LoginPage(QWidget *parent)
     cardLayout->setContentsMargins(28, 24, 28, 24);
     cardLayout->setSpacing(10);
 
-    auto *subtitle = new QLabel(QStringLiteral("实验四 · 多线程多用户聊天室"), card);
+    auto *subtitle = new QLabel(QStringLiteral("实验四 · 多线程多用户聊天室（端口 8888）"), card);
     subtitle->setAlignment(Qt::AlignCenter);
     subtitle->setStyleSheet(QStringLiteral("color:#546e7a; font-size:13px;"));
     cardLayout->addWidget(subtitle);
@@ -56,18 +55,18 @@ LoginPage::LoginPage(QWidget *parent)
     m_hostEdit->setPlaceholderText(QStringLiteral("例如 127.0.0.1"));
     m_hostEdit->setText(QStringLiteral("127.0.0.1"));
 
-    m_portSpin = new QSpinBox(card);
-    m_portSpin->setRange(1, 65535);
-    m_portSpin->setValue(ChatDefaults::kPort);
-
     m_nameEdit = new QLineEdit(card);
     m_nameEdit->setPlaceholderText(QStringLiteral("1-16 个中英文、数字、下划线"));
     m_nameEdit->setMaxLength(ChatDefaults::kMaxNameLength);
 
     form->addRow(QStringLiteral("服务器 IP："), m_hostEdit);
-    form->addRow(QStringLiteral("端口："), m_portSpin);
     form->addRow(QStringLiteral("昵称："), m_nameEdit);
     cardLayout->addLayout(form);
+
+    auto *portHint = new QLabel(QStringLiteral("服务器端口固定为 8888"), card);
+    portHint->setAlignment(Qt::AlignCenter);
+    portHint->setStyleSheet(QStringLiteral("color:#90a4ae; font-size:12px;"));
+    cardLayout->addWidget(portHint);
 
     m_loginButton = new QPushButton(QStringLiteral("登录聊天室"), card);
     m_loginButton->setMinimumHeight(38);
@@ -109,7 +108,6 @@ LoginPage::LoginPage(QWidget *parent)
 void LoginPage::setBusy(bool busy)
 {
     m_hostEdit->setEnabled(!busy);
-    m_portSpin->setEnabled(!busy);
     m_nameEdit->setEnabled(!busy);
     m_loginButton->setEnabled(!busy);
     m_loginButton->setText(busy ? QStringLiteral("正在连接...")
@@ -145,13 +143,12 @@ void LoginPage::submit()
         return;
     }
 
-    emit loginRequested(host, static_cast<quint16>(m_portSpin->value()), name);
+    emit loginRequested(host, name);
 }
 
 void LoginPage::loadSettings()
 {
     QSettings settings(QStringLiteral("DGUT"), QStringLiteral("ChatLab4Client"));
     m_hostEdit->setText(settings.value(QStringLiteral("host"), QStringLiteral("127.0.0.1")).toString());
-    m_portSpin->setValue(settings.value(QStringLiteral("port"), ChatDefaults::kPort).toInt());
     m_nameEdit->setText(settings.value(QStringLiteral("name")).toString());
 }

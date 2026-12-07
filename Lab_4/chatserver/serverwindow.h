@@ -48,7 +48,6 @@ private:
     ChatServer *m_server;
     SessionLog *m_logFile;
 
-    QSpinBox *m_portSpin = nullptr;
     QSpinBox *m_poolSpin = nullptr;
     QPushButton *m_toggleButton = nullptr;
     QPushButton *m_disconnectButton = nullptr;

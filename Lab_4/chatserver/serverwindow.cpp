@@ -52,6 +52,9 @@ ServerWindow::ServerWindow(QWidget *parent)
                       .arg(ChatProtocol::kVersion)
                       .arg(ChatDefaults::kMaxFrameBytes)
                       .arg(ChatDefaults::kIdleTimeoutMs / 1000));
+
+    // 与参考界面一致：程序启动后自动监听固定端口 8888
+    QTimer::singleShot(0, this, [this]() { startServer(); });
 }
 
 ServerWindow::~ServerWindow()
@@ -96,11 +99,6 @@ void ServerWindow::buildUi()
     header->addWidget(studentLabel);
     layout->addLayout(header);
 
-    m_portSpin = new QSpinBox(central);
-    m_portSpin->setRange(1024, 65535);
-    m_portSpin->setValue(ChatDefaults::kPort);
-    m_portSpin->setFixedWidth(110);
-
     m_poolSpin = new QSpinBox(central);
     m_poolSpin->setRange(ChatDefaults::kMinPoolSize, ChatDefaults::kMaxPoolSize);
     m_poolSpin->setValue(ChatDefaults::kDefaultPoolSize);
@@ -118,8 +116,7 @@ void ServerWindow::buildUi()
     m_statsLabel->setStyleSheet(QStringLiteral("color:#607d8b;"));
 
     auto *controls = new QHBoxLayout;
-    controls->addWidget(new QLabel(QStringLiteral("监听端口"), central));
-    controls->addWidget(m_portSpin);
+    controls->addWidget(new QLabel(QStringLiteral("监听端口：8888（固定）"), central));
     controls->addSpacing(8);
     controls->addWidget(new QLabel(QStringLiteral("线程池上限"), central));
     controls->addWidget(m_poolSpin);
@@ -186,14 +183,13 @@ void ServerWindow::buildUi()
     connect(clearButton, &QPushButton::clicked, this, &ServerWindow::clearLogView);
     connect(openDirButton, &QPushButton::clicked, this, &ServerWindow::openLogDirectory);
 
-    statusBar()->showMessage(QStringLiteral("提示：启动服务器后，客户端默认连接 127.0.0.1:%1")
+    statusBar()->showMessage(QStringLiteral("提示：服务器自动监听 127.0.0.1:%1，客户端端口固定为 8888")
                                  .arg(ChatDefaults::kPort));
 }
 
 void ServerWindow::loadSettings()
 {
     QSettings settings(QStringLiteral("DGUT"), QStringLiteral("ChatLab4Server"));
-    m_portSpin->setValue(settings.value(QStringLiteral("port"), ChatDefaults::kPort).toInt());
     m_poolSpin->setValue(settings.value(QStringLiteral("poolSize"), ChatDefaults::kDefaultPoolSize).toInt());
     restoreGeometry(settings.value(QStringLiteral("geometry")).toByteArray());
 }
@@ -201,7 +197,6 @@ void ServerWindow::loadSettings()
 void ServerWindow::saveSettings()
 {
     QSettings settings(QStringLiteral("DGUT"), QStringLiteral("ChatLab4Server"));
-    settings.setValue(QStringLiteral("port"), m_portSpin->value());
     settings.setValue(QStringLiteral("poolSize"), m_poolSpin->value());
     settings.setValue(QStringLiteral("geometry"), saveGeometry());
 }
@@ -217,10 +212,11 @@ void ServerWindow::toggleServer()
 void ServerWindow::startServer()
 {
     QString error;
-    if (!m_server->start(static_cast<quint16>(m_portSpin->value()), m_poolSpin->value(), &error)) {
+    if (!m_server->start(ChatDefaults::kPort, m_poolSpin->value(), &error)) {
         appendLogLine(QStringLiteral("[错误] %1").arg(error));
         flushLogs();
         QMessageBox::warning(this, QStringLiteral("启动失败"), error);
+        setRunningUi(false);
         return;
     }
 
@@ -256,7 +252,6 @@ void ServerWindow::disconnectAll()
 
 void ServerWindow::setRunningUi(bool running)
 {
-    m_portSpin->setEnabled(!running);
     m_poolSpin->setEnabled(!running);
     m_toggleButton->setText(running ? QStringLiteral("停止服务器")
                                     : QStringLiteral("启动服务器"));

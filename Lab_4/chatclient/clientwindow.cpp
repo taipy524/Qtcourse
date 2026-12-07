@@ -77,25 +77,22 @@ void ClientWindow::saveSettings()
 {
     QSettings settings(QStringLiteral("DGUT"), QStringLiteral("ChatLab4Client"));
     settings.setValue(QStringLiteral("host"), m_host);
-    settings.setValue(QStringLiteral("port"), m_port);
     settings.setValue(QStringLiteral("name"), m_client->userName());
     settings.setValue(QStringLiteral("geometry"), saveGeometry());
 }
 
-void ClientWindow::onLoginRequested(const QString &host, quint16 port, const QString &name)
+void ClientWindow::onLoginRequested(const QString &host, const QString &name)
 {
     m_host = host;
-    m_port = port;
     m_reconnectNoticeShown = false;
 
     QSettings settings(QStringLiteral("DGUT"), QStringLiteral("ChatLab4Client"));
     settings.setValue(QStringLiteral("host"), host);
-    settings.setValue(QStringLiteral("port"), port);
     settings.setValue(QStringLiteral("name"), name);
 
     m_login->clearError();
     m_login->setBusy(true);
-    m_client->connectToServer(host, port, name);
+    m_client->connectToServer(host, ChatDefaults::kPort, name);
 }
 
 void ClientWindow::onLoginSucceeded(const QStringList &users)
@@ -114,11 +111,11 @@ void ClientWindow::onLoginSucceeded(const QStringList &users)
         reconnected
             ? QStringLiteral("已重新连接到服务器 %1:%2，当前在线 %3 人")
                   .arg(m_host)
-                  .arg(m_port)
+                  .arg(ChatDefaults::kPort)
                   .arg(users.size())
             : QStringLiteral("已连接服务器 %1:%2，当前在线 %3 人")
                   .arg(m_host)
-                  .arg(m_port)
+                  .arg(ChatDefaults::kPort)
                   .arg(users.size()),
         ChatProtocol::timeString());
 

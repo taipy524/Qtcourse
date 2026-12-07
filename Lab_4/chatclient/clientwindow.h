@@ -21,7 +21,7 @@ protected:
     void closeEvent(QCloseEvent *event) override;
 
 private slots:
-    void onLoginRequested(const QString &host, quint16 port, const QString &name);
+    void onLoginRequested(const QString &host, const QString &name);
     void onLoginSucceeded(const QStringList &users);
     void onLoginFailed(const QString &reason);
     void onStateChanged(int state, const QString &text);
@@ -52,7 +52,6 @@ private:
     QLabel *m_rttLabel = nullptr;
 
     QString m_host;
-    quint16 m_port = 0;
     bool m_reconnectNoticeShown = false;
 };
 
