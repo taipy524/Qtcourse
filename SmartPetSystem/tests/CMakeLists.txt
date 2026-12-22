@@ -1,0 +1,25 @@
+function(smartpet_add_test target)
+    add_executable(${target} ${ARGN})
+    target_link_libraries(${target} PRIVATE Qt5::Test)
+    add_test(NAME ${target} COMMAND ${target})
+    set_tests_properties(${target} PROPERTIES TIMEOUT 60)
+endfunction()
+
+smartpet_add_test(tst_protocol tst_protocol.cpp)
+target_link_libraries(tst_protocol PRIVATE smartpet_common)
+
+if(TARGET smartpet_simulator_core)
+    smartpet_add_test(tst_auto_policy tst_auto_policy.cpp)
+    target_link_libraries(tst_auto_policy PRIVATE smartpet_simulator_core)
+endif()
+
+if(TARGET smartpet_client_core)
+    smartpet_add_test(tst_database tst_database.cpp)
+    target_link_libraries(tst_database PRIVATE smartpet_client_core)
+endif()
+
+if(TARGET smartpet_client_core AND TARGET smartpet_simulator_core)
+    smartpet_add_test(tst_integration tst_integration.cpp)
+    target_link_libraries(tst_integration PRIVATE smartpet_client_core smartpet_simulator_core)
+    set_tests_properties(tst_integration PROPERTIES TIMEOUT 90)
+endif()

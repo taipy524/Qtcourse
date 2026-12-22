@@ -1,0 +1,14 @@
+build/
+build-*/
+cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+*.user
+*.user.*
+*.autosave
+*.db
+*.db-shm
+*.db-wal
+*.log
+.vscode/
+.idea/

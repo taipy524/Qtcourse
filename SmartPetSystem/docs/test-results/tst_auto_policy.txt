@@ -1,0 +1,9 @@
+********* Start testing of AutoPolicyTest *********
+Config: Using QtTest library 5.15.2, Qt 5.15.2 (x86_64-little_endian-llp64 shared (dynamic) release build; by GCC 8.1.0), windows 10
+PASS   : AutoPolicyTest::initTestCase()
+PASS   : AutoPolicyTest::lightUsesHysteresis()
+PASS   : AutoPolicyTest::motorTriggersOnTemperatureOrHumidity()
+PASS   : AutoPolicyTest::motorRequiresBothRecovered()
+PASS   : AutoPolicyTest::cleanupTestCase()
+Totals: 5 passed, 0 failed, 0 skipped, 0 blacklisted, 0ms
+********* Finished testing of AutoPolicyTest *********

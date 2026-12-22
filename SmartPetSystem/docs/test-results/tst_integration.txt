@@ -1,0 +1,12 @@
+********* Start testing of IntegrationTest *********
+Config: Using QtTest library 5.15.2, Qt 5.15.2 (x86_64-little_endian-llp64 shared (dynamic) release build; by GCC 8.1.0), windows 10
+PASS   : IntegrationTest::initTestCase()
+PASS   : IntegrationTest::handshakeTelemetryAndControl()
+PASS   : IntegrationTest::autoPolicyOverTcp()
+PASS   : IntegrationTest::feedingStockFailureAndRefill()
+PASS   : IntegrationTest::scheduledFeedingOncePerDay()
+PASS   : IntegrationTest::timeoutOfflineAndReconnect()
+PASS   : IntegrationTest::malformedAndAbnormalData()
+PASS   : IntegrationTest::cleanupTestCase()
+Totals: 8 passed, 0 failed, 0 skipped, 0 blacklisted, 5114ms
+********* Finished testing of IntegrationTest *********

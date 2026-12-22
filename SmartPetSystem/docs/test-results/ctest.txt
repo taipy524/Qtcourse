@@ -1,0 +1,14 @@
+﻿Internal ctest changing into directory: E:/yuwans QT/SmartPetSystem/build
+Test project E:/yuwans QT/SmartPetSystem/build
+    Start 1: tst_protocol
+1/4 Test #1: tst_protocol .....................   Passed    0.02 sec
+    Start 2: tst_auto_policy
+2/4 Test #2: tst_auto_policy ..................   Passed    0.02 sec
+    Start 3: tst_database
+3/4 Test #3: tst_database .....................   Passed    0.12 sec
+    Start 4: tst_integration
+4/4 Test #4: tst_integration ..................   Passed    5.15 sec
+
+100% tests passed, 0 tests failed out of 4
+
+Total Test time (real) =   5.32 sec

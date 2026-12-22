@@ -1,0 +1,14 @@
+{
+  "host": "127.0.0.1",
+  "port": 45678,
+  "device_id": "sim-hub-001",
+  "telemetry_interval_ms": 1000,
+  "heartbeat_interval_ms": 2000,
+  "capacity_g": 500.0,
+  "initial_stock_g": 350.0,
+  "base_temperature_c": 24.0,
+  "base_humidity_pct": 52.0,
+  "base_light_lux": 320.0,
+  "seed": 20261222,
+  "persist": true
+}
