@@ -1,0 +1,14 @@
+﻿# Section 2 verified code baseline
+
+- snapshot date: 2026-12-23 18:59:05
+- status: source complete, build passed, hardware verified (SHT30/BH1750/light/motor/button)
+- evidence log: docs/reports/evidence/stage2_section2_serial_20261223_183556.rtf
+- final fwpkg: build/firmware/smartpet_hw_check_all.fwpkg (sha256 C6FEECF8CFF551C6A84A4A0092A6B06F9016092D785D283B03F9999C639560A6)
+
+| file | sha256 |
+|---|---|
+| include/smartpet_hw_check.h | B84621A738BA368A40B1C72813A09099BC5A89EA16F9D4582DBD7E3DE1325280 |
+| drivers/e53_ia1_probe.c | C07C1503B0277F5961C21D2A63341B160F5F317E8979A5BBC71EE1712663A8E3 |
+| drivers/board_button_probe.c | 73D157ED52950C7BFD5C94DBAD21F20E8D28DD7EEE77C6C5F6FD4C81D3E3CA20 |
+| src/smartpet_hw_check.c | 1EE7BC5458CBD23CC3CD9CF81337F5B32B64FA4DF8FE5B0C2CB98DED2F5D1A86 |
+| BUILD.gn | E9FF12C94B3925BA8086B26691448DE66D39496858BD7753E37CE02D0F21B898 |

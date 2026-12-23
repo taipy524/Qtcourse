@@ -1,0 +1,19 @@
+static_library("smartpet_hw_check") {
+  sources = [
+    "src/smartpet_hw_check.c",
+    "services/device_service.c",
+    "drivers/i2c_bus.c",
+    "drivers/sht30_driver.c",
+    "drivers/bh1750_driver.c",
+    "drivers/light_driver.c",
+    "drivers/motor_driver.c",
+    "drivers/button_driver.c",
+    "drivers/status_names.c",
+  ]
+
+  include_dirs = [
+    "//base/iothardware/peripheral/interfaces/inner_api",
+    "//device/board/bearpi/bearpi_hm_nano_2/iot_hardware_hals/include",
+    "include",
+  ]
+}

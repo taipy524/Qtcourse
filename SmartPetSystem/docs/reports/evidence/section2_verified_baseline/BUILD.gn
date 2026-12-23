@@ -1,0 +1,13 @@
+static_library("smartpet_hw_check") {
+  sources = [
+    "src/smartpet_hw_check.c",
+    "drivers/e53_ia1_probe.c",
+    "drivers/board_button_probe.c",
+  ]
+
+  include_dirs = [
+    "//base/iothardware/peripheral/interfaces/inner_api",
+    "//device/board/bearpi/bearpi_hm_nano_2/iot_hardware_hals/include",
+    "include",
+  ]
+}
