@@ -7,22 +7,23 @@
   1. `docs/reports/gps-stage1-implementation-plan.md`（第 4、5、12 节步骤 A、13~15 节）
   2. `docs/reports/gps-stage0-source-audit.md`（第 7~10 节真实 SDK 接口与阻塞风险）
   3. `SmartPetSystem_GPS功能扩展工程任务书.md`（阶段 2 及强制执行顺序）
-- 执行边界：未修改 `firmware/SmartPet/`，未修改原环境监测固件、GPIO11 电机、协议、Qt、SQLite、模拟器或地图；未烧录、未连接硬件、未操作 COM6、未安装/升级 SDK 或系统环境变量、未执行 Git 提交或推送。
+- 执行边界：未修改 `firmware/SmartPet/`，未修改原环境监测固件、GPIO11 电机、协议、Qt、SQLite、模拟器或地图；未烧录、未连接硬件、未操作 COM6、未安装/升级 SDK 或系统环境变量；未在本地工程仓库执行 Git 提交或推送（阶段报告按用户要求在临时克隆中上传 GitHub）。
 
 ## 执行前资料核对与冲突/歧义记录
 
 1. **任务书阶段 2 第 1 条与阶段 0/1 审计约束的表面冲突**：任务书提到“优先复用当前 SDK 中适配 BearPi-HM Nano 2 的 E53-ST1 驱动和官方 GPS 示例”；但阶段 0/1 已确认原 `E53ST1ReadData()` 通过 `uapi_uart_read()` 做 500 字节阻塞读取（timeout 被忽略），且 `E53ST1Init()` 会初始化 GPIO11 PWM 蜂鸣器，与现有 E53_IA1 电机 GPIO11 冲突。本步骤遵循用户本次明确要求及阶段 1 步骤 A 设计：**不调用/不链接 E53-ST1 原驱动、`E53ST1Init`/`E53ST1ReadData`、`IoTUartRead` 或 `uapi_uart_read`**，仅使用经真实 SDK 头文件核对的 `uapi_uart_*` RX 回调路径；未扩大修改范围。
 2. **阶段 1 定位超时/状态转换描述不够唯一**：阶段 1 第 4.5 节写出 `FIXED --(status=V / 校验失败 / 超过无新有效数据超时)--> NO_FIX / SEARCHING`，且 `SEARCHING --(RMC status=V 或一直无有效句子)--> 保持 SEARCHING / NO_FIX`。本步骤记录了该歧义并采用保守实现（详见第 6 节）：校验/格式/字段错误绝不改变状态；`SEARCHING` 冷启动无数据时保持 `SEARCHING`；只有 `FIXED` 超过 `GPS_FIX_TIMEOUT_MS` 才进入 `NO_FIX`；`V` 明确进入 `NO_FIX`；`UNAVAILABLE` 只由 UART/初始化失败触发。未改变状态枚举定义，超时可配置以便阶段 6 按 L80-R 实测调参。
 3. **文件范围**：阶段 1 步骤 A 预计文件包含 `gps_uart.*`、`gps_nmea.*`、`gps_config.example.h`；为满足“新增定位状态机模块”和可重复测试，额外新增 `gps_fix_state.*`、纯逻辑/假 SDK 测试及测试脚本，均处于允许范围。未新增完整 GPS 固件入口、`BUILD.gn` 固件构建或 TCP 流程（留步骤 B）。
+4. **评审修正（2026-12-27）**：根据用户评审意见修正 `(0,0)` 判断——`(0,0)` 是地理上真实存在的坐标，合法性首先依据 RMC `A/V` 状态、校验和、坐标格式和范围，不再单独禁止 `(0,0)`。合法 RMC A 且坐标格式/范围正确时，`(0,0)` 允许进入 `FIXED`；合法 RMC V 仍进入 `NO_FIX` 且不暴露坐标；解析器与状态机防御校验同步调整，并新增合法 `(0,0)` A 报文测试。未做其他重构。
 
 ---
 
 ## 1. 本步骤完成情况
 
 - [x] **UART 有界读取底层**：新增 `gps_uart` 模块，使用真实 SDK 声明的 `uapi_uart_init()`、`uapi_uart_unregister_rx_callback()`、`uapi_uart_register_rx_callback()`、`uapi_uart_deinit()`；静态 RX 缓冲、固定容量环形缓冲、仅中断上下文轻量拷贝、初始化失败状态与 `[GPS][ERROR]` 日志；非阻塞 `gps_uart_read()`，无数据时立即返回 0。
-- [x] **NMEA 解析**：新增纯 C `gps_nmea` 模块，支持 `$GPRMC`/`$GNRMC`，处理 `$` 起始、字段分隔、CR/LF、长度上限、超长丢弃恢复、校验和、A/V、经纬度受控十进制解析、半球/范围/零坐标校验、连续帧与拆包；解析统计与状态机分离。
+- [x] **NMEA 解析**：新增纯 C `gps_nmea` 模块，支持 `$GPRMC`/`$GNRMC`，处理 `$` 起始、字段分隔、CR/LF、长度上限、超长丢弃恢复、校验和、A/V、经纬度受控十进制解析、半球/范围校验（允许合法 A 的 `(0,0)`）、连续帧与拆包；解析统计与状态机分离。
 - [x] **定位状态机**：新增纯 C `gps_fix_state` 模块，实现 `unavailable`、`searching`、`no_fix`、`fixed`，有效坐标更新、合法 V、超时转换、最后有效坐标历史保留、无效时不暴露当前坐标、错误报文不改状态。
-- [x] **可重复宿主机测试**：19 组测试、1293 项检查全部 PASS；另使用 VM 上真实 WS63 SDK 头文件和编译参数完成三个模块的目标侧对象文件语法/编译验证（3 个对象均退出码 0，`TARGET_COMPILE_OK`）。
+- [x] **可重复宿主机测试**：19 组测试、1304 项检查全部 PASS（含新增合法 `(0,0)` A 报文测试）；另使用 VM 上真实 WS63 SDK 头文件和编译参数完成三个模块的目标侧对象文件语法/编译验证（3 个对象均退出码 0，`TARGET_COMPILE_OK`）。
 - [x] **验收报告**：本文件。
 - [ ] 真实 UART2 中断回调、L80-R 串口输出、定位超时参数和 GPIO7/8 实物连通性未验证（本步骤禁止操作硬件；见第 8、10、11 节状态说明）。
 
@@ -171,8 +172,9 @@ void uapi_uart_unregister_rx_callback(uart_bus_t bus);
    - 要求至少字段 0~7 存在（字段 0 为 `GPRMC`/`GNRMC`，字段 1 时间、2 状态、3 纬度、4 N/S、5 经度、6 E/W、7 速度）；不足 → `BAD_FIELD`；
    - 字段 2 必须严格为 `A` 或 `V`，否则 `BAD_FIELD`；
    - 字段 1（时间）和字段 9（日期，如存在且非空）仅做有界原始字符串保存到结果结构（分别最长 15/7 字符），超长则 `BAD_FIELD`；不使用它们作为超时时钟，不伪造 UTC epoch；
-   - `A`：必须同时解析成功纬度/半球和经度/半球，且不同时为 `0,0`；否则 `BAD_FIELD`；
-   - `V`：允许坐标/半球四字段全部为空（合法无定位 RMC）；如果部分为空或任一非空字段格式/范围非法，则拒绝为 `BAD_FIELD`，**不会把损坏的 V 句转成合法 `NO_FIX` 事件**；若四字段非空且格式合法则接受为合法 V，但结果 `fix_valid=false`，不暴露坐标。
+   - `A`：必须同时解析成功纬度/半球和经度/半球；通过格式/范围校验的坐标即为合法，**包括 `(0,0)`**（不单独按坐标值判无定位）；解析失败或越界 → `BAD_FIELD`；
+   - `V`：允许坐标/半球四字段全部为空（合法无定位 RMC）；如果部分为空或任一非空字段格式/范围非法，则拒绝为 `BAD_FIELD`，**不会把损坏的 V 句转成合法 `NO_FIX` 事件**；若四字段非空且格式合法则接受为合法 V，但结果 `fix_valid=false`，不暴露坐标；
+   - **有效性判定原则**：由 RMC 的 `A/V` 状态、校验和、坐标格式和范围共同决定，不把 `(0,0)` 当作“无定位”的替代判据。
 4. **坐标解析（手动十进制，不使用 `atof`/`strtod`）**：
    - 纬度要求恰好 2 位度数字 + 2 位分数字（`ddmm`），经度恰好 3 位度数字 + 2 位分数字（`dddmm`），可选 `.` 后 1~12 位小数分；
    - 分值必须 `0 <= minutes < 60`；度必须为数字；字符/小数格式非法或超长 → 失败 → `BAD_FIELD`；
@@ -192,7 +194,7 @@ void uapi_uart_unregister_rx_callback(uart_bus_t bus);
 | `UNAVAILABLE` | `gps_fix_init()` 初始；`gps_fix_set_available(false, now)`（UART/初始化不可用） | `valid=false`，当前经纬度清零 | 保留 `last_valid_*` 若曾经有效 |
 | `SEARCHING` | UART/初始化 `set_available(true)` 且此前为 `UNAVAILABLE` | `valid=false`，当前清零 | 无或保留之前历史 |
 | `NO_FIX` | 收到解析器确认的合法 RMC `V`；或 `FIXED` 超过 `GPS_FIX_TIMEOUT_MS` 没有新的合法 A | `valid=false`，当前清零 | 保留最后有效经纬度/时间/UTC 原始字段 |
-| `FIXED` | 在非 `UNAVAILABLE` 状态收到合法 RMC `A` 且坐标通过范围/非零校验 | `valid=true`，保存当前经纬度 | 同时更新 `last_valid_*` 和接收时间 |
+| `FIXED` | 在非 `UNAVAILABLE` 状态收到合法 RMC `A` 且坐标通过范围校验（含合法的 `(0,0)`） | `valid=true`，保存当前经纬度 | 同时更新 `last_valid_*` 和接收时间 |
 
 ### 6.2 数据更新和超时
 
@@ -201,7 +203,7 @@ void uapi_uart_unregister_rx_callback(uart_bus_t bus);
 - 合法 V 立即置 `NO_FIX`，`last_rmc_uptime_ms=now_ms`，不修改 `last_valid_*`；即使进入无定位，也不会把旧坐标作为当前有效坐标（`valid=false`、当前经纬度为 0，历史字段仅供后续历史展示/数据库策略使用）。
 - `gps_fix_tick(tracker, now_ms)`：仅当状态为 `FIXED` 且 `(int64_t)(now_ms - last_valid_uptime_ms) >= GPS_FIX_TIMEOUT_MS`（默认 5000ms，阶段 6 可调）时转为 `NO_FIX`，`timeout_count++`、当前坐标清零、历史保留；`SEARCHING`/`NO_FIX`/`UNAVAILABLE` 不因无数据或 tick 自行变更。
 - `UNAVAILABLE` 状态忽略 RMC；恢复须由上层显式 `gps_fix_set_available(true, now)`（从 `UNAVAILABLE` 到 `SEARCHING`）。
-- 状态机对 `fix_valid=true` 的入参再做一次范围和非 `(0,0)` 防御校验，非法输入直接忽略，防止客户端误传覆盖历史。
+- 状态机对 `fix_valid=true` 的入参再做一次范围防御校验（纬度 `[-90,90]`、经度 `[-180,180]`，不拒绝合法 `(0,0)`），越界输入直接忽略，防止客户端误传覆盖历史。
 - 状态变化计数/最近状态变化时间、超时计数保存在快照中；解析错误计数不并入状态机，满足“解析错误计数与定位状态分开管理”。
 
 ### 6.3 阶段 1 超时歧义的保守处理说明
@@ -218,10 +220,11 @@ void uapi_uart_unregister_rx_callback(uart_bus_t bus);
 | 输入 | 解析结果/计数 | 是否调用状态机 | 状态/坐标影响 |
 |---|---|---|---|
 | 校验和正确的 `$GPRMC/$GNRMC ...,V,...` | `GPS_NMEA_EVENT_RMC`，`fix_valid=false`，`rmc_no_fix++` | 是 | 进入 `NO_FIX`，当前坐标清零，`last_valid_*` 历史保留，不改写最后有效坐标 |
+| 校验和正确、状态 `A`、坐标格式/范围合法且为 `(0,0)` | `GPS_NMEA_EVENT_RMC`，`fix_valid=true`，`rmc_valid++` | 是 | 进入 `FIXED`，当前/最后有效坐标均为 `(0,0)`，`valid=true` |
 | 校验和错误的任意 RMC（即使状态字段为 `V`） | `CHECKSUM_ERROR`，`checksum_fail++` | 否 | 状态不变；若之前 `FIXED` 仍为 `FIXED`，不会变成 `NO_FIX`；若 `SEARCHING` 仍为 `SEARCHING` |
 | 缺少 `*HH`、截断、非十六进制校验 | `BAD_FORMAT`，`bad_format++` | 否 | 状态不变，最后有效坐标不变 |
 | 超长行 | `OVERLONG`，`overlong_drop++` | 否 | 状态不变，丢弃到下一个 LF 后恢复 |
-| 校验和正确但字段缺失/状态非 A/V/坐标格式错/越界/半缺失/`A` 的 `(0,0)` | `BAD_FIELD`，`bad_field++` | 否 | 状态不变，最后有效坐标不变 |
+| 校验和正确但字段缺失/状态非 A/V/坐标格式错/越界/半缺失 | `BAD_FIELD`，`bad_field++` | 否 | 状态不变，最后有效坐标不变 |
 | UART `error==true` 接收块 | UART `line_error_callbacks++`，块整体丢弃 | 否（字节不进解析器） | 状态不变，不能伪装为合法 NMEA |
 
 **结论：** 损坏报文永远不会被当作合法 RMC `V`；校验和错误计数与 `rmc_no_fix`、状态机状态完全分离。测试 `4/5/16` 分别验证丢弃、不会直接改 `NO_FIX`、不覆盖最后有效坐标。
@@ -241,11 +244,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\test_gps_stepA.ps1
 ### 8.2 最终宿主机测试结果
 
 **编译：`compile_exit=0`**（无警告，`-Werror` 通过）
-**运行：`run_exit=0`，`RESULT PASS`，`checks=1293 failures=0`**
+**运行：`run_exit=0`，`RESULT PASS`，`checks=1304 failures=0`**
 
 | # | 测试名称 | 实际结果 | 检查数 | 覆盖点 |
 |---|---|---|---:|---|
-| 1 | `normal_rmc_a_and_gnrmc` | PASS | 22 | 标准 `$GPRMC` A 句经纬度/UTC 时间/日期保存；`$GNRMC` 支持 |
+| 1 | `normal_rmc_a_and_gnrmc` | PASS | 34 | 标准 `$GPRMC` A 句经纬度/UTC 时间/日期保存；`$GNRMC` 支持；合法 `(0,0)` A 报文进入 `FIXED` |
 | 2 | `south_west_conversion` | PASS | 6 | 南纬/西经负号转换及状态保存 |
 | 3 | `legal_rmc_v_no_fix` | PASS | 20 | 合法 V（空坐标及带坐标 V）进入 `no_fix`、保留历史、不暴露当前有效坐标 |
 | 4 | `checksum_error_discarded` | PASS | 7 | 校验和错误事件、计数、不产生 RMC |
@@ -254,7 +257,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\test_gps_stepA.ps1
 | 7 | `overlong_sentence` | PASS | 9 | 超过 160 字节行丢弃并恢复 |
 | 8 | `missing_required_fields` | PASS | 7 | 字段不足、空状态字段拒绝 |
 | 9 | `bad_coordinate_format` | PASS | 9 | 经度/纬度格式、半球字符错误拒绝 |
-| 10 | `coordinate_out_of_range` | PASS | 8 | 纬度/经度越界及 `(0,0)` 拒绝 |
+| 10 | `coordinate_out_of_range` | PASS | 7 | 纬度/经度越界拒绝 |
 | 11 | `continuous_multiple_frames` | PASS | 9 | 一次输入多帧 RMC，最终状态/坐标取第二帧 |
 | 12 | `split_across_uart_callbacks` | PASS | 21 | 一句 RMC 拆为 3 次 UART 回调，经假 SDK/环形缓冲/解析/状态机完整恢复 |
 | 13 | `ring_buffer_full` | PASS | 1040 | 2 次共 1200 字节、1024 字节容量、丢弃 176 字节、排空后恢复解析 |
@@ -271,7 +274,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\test_gps_stepA.ps1
 
 | 验证项 | 状态 | 说明 |
 |---|---|---|
-| 宿主机 NMEA/状态机/环形缓冲假 SDK 测试（19 组） | **PASS** | 实际执行，1293 项检查全部通过 |
+| 宿主机 NMEA/状态机/环形缓冲假 SDK 测试（19 组） | **PASS** | 实际执行，1304 项检查全部通过 |
 | 目标侧真实 WS63 SDK 头文件编译（3 个对象） | **PASS** | VM 临时目录实际调用 `riscv32-linux-musl-gcc`，3 个对象均退出码 0；不涉及烧录/硬件 |
 | 完整 GPS 固件链接/启动流程 | **NOT RUN** | 属步骤 B 范围，本步骤未创建 `BUILD.gn`/启动入口，未链接整机固件 |
 | 真实 BearPi UART2 RX 中断回调、L80-R 实际 NMEA、COM6/GPIO7/8 实物验证 | **BLOCKED** | 本步骤禁止连接/操作硬件和 COM6、禁止烧录；SDK 回调运行时行为只有阶段 6/B 实物验证后才能判定 |
@@ -304,8 +307,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\test_gps_stepA.ps1
 - 标志来源：`/home/bearpi/bearpi-hm_nano_2/device/soc/hisilicon/ws63v100/sdk/output/ws63/acore/ws63-liteos-app/hal/uart/CMakeFiles/hal_uart.dir/flags.make` 的 `C_FLAGS`、`C_DEFINES`、`C_INCLUDES`（包含 `-DBOARD_ASIC -DPRE_ASIC`、`-Werror` 等），额外添加 `-Iinclude -Idrivers`
 - 执行结果：
   - `gps_uart.c` → `gps_uart.o`（39,868 字节），退出码 0；
-  - `gps_nmea.c` → `gps_nmea.o`（46,532 字节），退出码 0；
-  - `gps_fix_state.c` → `gps_fix_state.o`（25,540 字节），退出码 0；
+  - `gps_nmea.c` → `gps_nmea.o`（46,464 字节），退出码 0；
+  - `gps_fix_state.c` → `gps_fix_state.o`（25,168 字节），退出码 0；
   - 脚本输出 `TARGET_COMPILE_OK`，脚本退出码 0。
 - 未修改 VM 上的 SDK 源文件/构建配置；仅编译对象文件，未链接/生成固件包、未烧录。未运行完整 `firmware/SmartPet/` 构建（该目录未修改，非本步骤目标）。
 
@@ -318,6 +321,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\test_gps_stepA.ps1
 5. **环形缓冲满载采用丢弃尾部策略**：极端阻塞时尾部字节丢弃并计数，解析器依赖 `$`/LF 重同步；测试覆盖恢复，但真实任务调度下长期满载行为需步骤 B/6 实测。
 6. **首次宿主机执行发现并修复的缺陷**：`gps_nmea_feed_byte()` 最初在调用行解析前清零 `parser->length`，导致所有句子被判 `bad_format`；已修复为解析后再清长度，最终 19 组测试通过。该项留作实现记录，不遗留为当前缺陷。
 7. **未验证完整 GPS 固件和网络**：本步骤没有独立固件任务、没有 TCP/Qt/数据库/地图，无法进行端到端验证，属于边界而不是失败。
+8. **评审修正已完成**：原先单独拒绝 `(0,0)` 的判断已从解析器与状态机防御校验中移除；合法 RMC A 的 `(0,0)` 现在进入 `FIXED`，合法 RMC V 仍进入 `NO_FIX` 且不暴露坐标；对应测试已新增并通过，未做其他重构。
 
 ## 11. 未完成项目及原因
 
@@ -337,7 +341,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\test_gps_stepA.ps1
 
 - 分支：`main`
 - HEAD：`c958186d90b5974eeca4a78cee9937d06c7a78ba`（`c958186 docs: add README, stage-one report, verification evidence and scripts`，与本步骤开始前一致）
-- 本步骤**没有执行** `git commit`、`git push`、`git reset`、`git checkout`、`git clean` 等操作，也没有暂存任何文件；无提交/推送产生。
+- 本步骤实现在本地工程仓库**没有执行** `git commit`、`git push`、`git reset`、`git checkout`、`git clean` 等操作，也没有暂存任何文件；报告按用户要求通过临时克隆单独提交并上传 GitHub，不改变本地工作区 Git 状态/HEAD。
 - 原有工作区状态保持不变：
   - 原有 13 项已跟踪修改/删除仍为：`.gitignore`、`README.md`（用户主动删除，未恢复）、`device_simulator/config/simulator.example.json`、`device_simulator/src/main.cpp`、`qt_client/src/app/app_context.h`、`qt_client/src/main.cpp`、`qt_client/src/services/device_service.cpp`、`qt_client/src/services/feeding_service.cpp`、`qt_client/src/services/feeding_service.h`、`qt_client/src/ui/feeding_page.cpp`、`qt_client/src/ui/main_window.cpp`、`scripts/run_client.ps1`、`scripts/run_simulator.ps1`；
   - 原有未跟踪项仍包括 `docs/protocol.md`、`docs/reports/`、`firmware/SmartPet/`、`scripts/sync_bearpi_firmware.ps1`、`scripts/test_smartpet_business.ps1`、`scripts/test_smartpet_protocol.ps1` 等；
