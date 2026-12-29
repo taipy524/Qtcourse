@@ -7,6 +7,7 @@
 #include "device_service.h"
 #include "environment_service.h"
 #include "feeding_service.h"
+#include "gps_service.h"
 #include "pet_service.h"
 
 #include <QObject>
@@ -16,7 +17,7 @@ namespace smartpet {
 struct AppOptions
 {
     QString dataDir;
-    QString listenHost = QStringLiteral("127.0.0.1");
+    QString listenHost = QStringLiteral("192.168.43.4");
     quint16 listenPort = 45678;
     int heartbeatTimeoutMs = 6000;
     int telemetryStaleMs = 5000;
@@ -42,6 +43,7 @@ public:
     DatabaseManager *database() const { return m_database; }
     AlarmService *alarmService() const { return m_alarmService; }
     DeviceService *deviceService() const { return m_deviceService; }
+    GpsService *gpsService() const { return m_gpsService; }
     CommandManager *commandManager() const { return m_commandManager; }
     EnvironmentService *environmentService() const { return m_environmentService; }
     ControlService *controlService() const { return m_controlService; }
@@ -56,6 +58,7 @@ private:
     DatabaseManager *m_database = nullptr;
     DeviceServer *m_deviceServer = nullptr;
     DeviceRepository *m_deviceRepository = nullptr;
+    GpsRepository *m_gpsRepository = nullptr;
     FeedingRepository *m_feedingRepository = nullptr;
     PetRepository *m_petRepository = nullptr;
     EnvironmentRepository *m_environmentRepository = nullptr;
@@ -64,6 +67,7 @@ private:
 
     AlarmService *m_alarmService = nullptr;
     DeviceService *m_deviceService = nullptr;
+    GpsService *m_gpsService = nullptr;
     CommandManager *m_commandManager = nullptr;
     EnvironmentService *m_environmentService = nullptr;
     ControlService *m_controlService = nullptr;

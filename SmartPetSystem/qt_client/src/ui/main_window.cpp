@@ -5,6 +5,7 @@
 #include "device_page.h"
 #include "environment_page.h"
 #include "feeding_page.h"
+#include "gps_page.h"
 #include "pet_page.h"
 #include "time_utils.h"
 
@@ -25,7 +26,7 @@ MainWindow::MainWindow(AppContext *context, int startPage, int startSubTab, QWid
     : QMainWindow(parent)
     , m_context(context)
 {
-    setWindowTitle(QStringLiteral("智能宠物喂养与环境监测系统 · 阶段一（Qt + 独立模拟器）"));
+    setWindowTitle(QStringLiteral("智能宠物喂养与环境监测系统"));
     const QRect available = QGuiApplication::primaryScreen()
         ? QGuiApplication::primaryScreen()->availableGeometry() : QRect(0, 0, 1360, 860);
     resize(qMin(1360, qMax(1000, available.width() - 20)), qMin(860, qMax(640, available.height() - 40)));
@@ -38,7 +39,7 @@ MainWindow::MainWindow(AppContext *context, int startPage, int startSubTab, QWid
 
     auto *sidebar = new QFrame(central);
     sidebar->setObjectName(QStringLiteral("sidebar"));
-    sidebar->setFixedWidth(196);
+    sidebar->setFixedWidth(224);
     auto *sidebarLayout = new QVBoxLayout(sidebar);
     sidebarLayout->setContentsMargins(12, 18, 12, 12);
     sidebarLayout->setSpacing(10);
@@ -53,13 +54,14 @@ MainWindow::MainWindow(AppContext *context, int startPage, int startSubTab, QWid
 
     m_nav = new QListWidget(sidebar);
     m_nav->setObjectName(QStringLiteral("navList"));
-    m_nav->addItem(QStringLiteral("  宠物档案"));
-    m_nav->addItem(QStringLiteral("  环境监测"));
-    m_nav->addItem(QStringLiteral("  环境调节"));
-    m_nav->addItem(QStringLiteral("  智能喂养"));
-    m_nav->addItem(QStringLiteral("  设备管理"));
-    m_nav->addItem(QStringLiteral("  报警记录"));
-    m_nav->setSpacing(4);
+    m_nav->addItem(QStringLiteral("宠物档案"));
+    m_nav->addItem(QStringLiteral("环境监测"));
+    m_nav->addItem(QStringLiteral("环境调节"));
+    m_nav->addItem(QStringLiteral("智能喂养"));
+    m_nav->addItem(QStringLiteral("设备管理"));
+    m_nav->addItem(QStringLiteral("报警记录"));
+    m_nav->addItem(QStringLiteral("宠物定位"));
+    m_nav->setSpacing(5);
     sidebarLayout->addWidget(m_nav, 1);
 
     auto *sideNote = new QLabel(QStringLiteral("数据来源标识\nsimulation：模拟器数据\nhardware：预留真实硬件数据"), sidebar);
@@ -103,6 +105,7 @@ MainWindow::MainWindow(AppContext *context, int startPage, int startSubTab, QWid
     m_stack->addWidget(new DevicePage(context->deviceService(), context->options().listenHost,
                                       context->options().listenPort, m_stack));
     m_stack->addWidget(new AlarmPage(context->alarmService(), m_stack));
+    m_stack->addWidget(new GpsPage(context->gpsService(), context->deviceService(), m_stack));
     rightLayout->addWidget(m_stack, 1);
 
     root->addWidget(sidebar);
@@ -113,7 +116,7 @@ MainWindow::MainWindow(AppContext *context, int startPage, int startSubTab, QWid
                                  .arg(context->databasePath()));
 
     connect(m_nav, &QListWidget::currentRowChanged, m_stack, &QStackedWidget::setCurrentIndex);
-    m_nav->setCurrentRow(qBound(0, startPage, 5));
+    m_nav->setCurrentRow(qBound(0, startPage, 6));
 
     connect(context->deviceService(), &DeviceService::deviceStateChanged, this, [this](const QString &) { updateHeader(); });
     connect(context->deviceService(), &DeviceService::primaryDeviceChanged, this, [this](const QString &) { updateHeader(); });
@@ -159,9 +162,17 @@ void MainWindow::updateHeader()
         m_envSummary->setText(QStringLiteral("环境实时：--（%1）").arg(hasDevice ? QStringLiteral("离线/过期") : QStringLiteral("无设备")));
     }
 
-    const DeviceService::DeviceState state = devices->state(deviceId);
-    if (hasDevice && state.hasFeeder) {
-        m_stockSummary->setText(QStringLiteral("储粮 %1 / %2 g").arg(state.feederStockG, 0, 'f', 1).arg(state.feederCapacityG, 0, 'f', 1));
+    const QString feederId = m_context->feedingService()->feederDeviceId();
+    const bool hasFeederDevice = !feederId.isEmpty() && devices->hasDevice(feederId);
+    const DeviceService::DeviceState feederState = hasFeederDevice ? devices->state(feederId)
+                                                                   : DeviceService::DeviceState();
+    if (hasFeederDevice && feederState.hasFeeder) {
+        const bool feederOnline = devices->isOnline(feederId);
+        m_stockSummary->setText(feederOnline
+                                    ? QStringLiteral("储粮 %1 / %2 g").arg(feederState.feederStockG, 0, 'f', 1)
+                                          .arg(feederState.feederCapacityG, 0, 'f', 1)
+                                    : QStringLiteral("储粮 离线 · 最后 %1 / %2 g").arg(feederState.feederStockG, 0, 'f', 1)
+                                          .arg(feederState.feederCapacityG, 0, 'f', 1));
     } else {
         m_stockSummary->setText(QStringLiteral("储粮：--"));
     }

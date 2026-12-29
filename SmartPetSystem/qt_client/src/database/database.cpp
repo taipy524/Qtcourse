@@ -5,6 +5,7 @@
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QUuid>
+#include <QVariant>
 
 namespace smartpet {
 
@@ -291,6 +292,76 @@ bool DatabaseManager::initializeSchema(QString *error)
         if (error)
             *error = db.lastError().text();
         db.rollback();
+        return false;
+    }
+    return migrateSchema(error);
+}
+
+bool DatabaseManager::migrateSchema(QString *error)
+{
+    if (!isOpen()) {
+        if (error)
+            *error = QStringLiteral("数据库尚未打开");
+        return false;
+    }
+    QSqlDatabase db = database();
+    int currentVersion = 0;
+    {
+        QSqlQuery versionQuery(db);
+        if (!versionQuery.exec(QStringLiteral("SELECT COALESCE(MAX(version), 0) FROM schema_version"))
+            || !versionQuery.next()) {
+            const QString message = versionQuery.lastError().text();
+            if (error)
+                *error = message;
+            m_lastError = message;
+            return false;
+        }
+        currentVersion = versionQuery.value(0).toInt();
+    }
+    if (currentVersion >= 2)
+        return true;
+
+    if (!db.transaction()) {
+        const QString message = db.lastError().text();
+        if (error)
+            *error = message;
+        m_lastError = message;
+        return false;
+    }
+
+    const QStringList statements = {
+        QStringLiteral(R"SQL(
+            CREATE TABLE IF NOT EXISTS gps_location (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                device_id TEXT NOT NULL,
+                valid INTEGER NOT NULL DEFAULT 1 CHECK(valid IN (0, 1)),
+                latitude REAL NOT NULL CHECK(latitude >= -90.0 AND latitude <= 90.0),
+                longitude REAL NOT NULL CHECK(longitude >= -180.0 AND longitude <= 180.0),
+                device_timestamp TEXT,
+                received_at TEXT NOT NULL,
+                source TEXT NOT NULL CHECK(source IN ('simulation', 'hardware'))
+            )
+        )SQL"),
+        QStringLiteral("CREATE INDEX IF NOT EXISTS ix_gps_location_device_time "
+                       "ON gps_location(device_id, received_at, id)"),
+        QStringLiteral("CREATE INDEX IF NOT EXISTS ix_gps_location_time ON gps_location(received_at, id)"),
+        QStringLiteral("INSERT OR IGNORE INTO schema_version(version) VALUES (2)")
+    };
+    for (const QString &statement : statements) {
+        QString statementError;
+        if (!execStatement(statement, &statementError)) {
+            db.rollback();
+            if (error)
+                *error = statementError;
+            return false;
+        }
+    }
+    if (!db.commit()) {
+        const QString message = db.lastError().text();
+        db.rollback();
+        if (error)
+            *error = message;
+        m_lastError = message;
         return false;
     }
     return true;

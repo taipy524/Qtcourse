@@ -12,6 +12,16 @@
 
 namespace smartpet {
 
+namespace {
+
+bool isGpsFixStatus(const QString &status)
+{
+    return status == QStringLiteral("fixed") || status == QStringLiteral("searching")
+        || status == QStringLiteral("no_fix") || status == QStringLiteral("unavailable");
+}
+
+} // namespace
+
 SimulatorEngine::SimulatorEngine(const SimulatorConfig &config, QObject *parent)
     : QObject(parent)
     , m_config(config)
@@ -26,6 +36,13 @@ SimulatorEngine::SimulatorEngine(const SimulatorConfig &config, QObject *parent)
     m_overrideHumidity = config.baseHumidityPct;
     m_overrideLight = config.baseLightLux;
 
+    m_gpsFixStatus = isGpsFixStatus(config.gpsStatus) ? config.gpsStatus : QStringLiteral("searching");
+    m_gpsLatitude = config.gpsLatitude;
+    m_gpsLongitude = config.gpsLongitude;
+    m_gpsAutoUpdate = config.gpsAutoUpdate;
+    m_feederAutoThresholdG = config.feederAutoThresholdG;
+    m_feederAutoAddG = config.feederAutoAddG;
+
     m_heartbeatTimer = new QTimer(this);
     m_heartbeatTimer->setInterval(config.heartbeatIntervalMs);
     connect(m_heartbeatTimer, &QTimer::timeout, this, &SimulatorEngine::sendHeartbeat);
@@ -34,12 +51,28 @@ SimulatorEngine::SimulatorEngine(const SimulatorConfig &config, QObject *parent)
     m_telemetryTimer->setInterval(config.telemetryIntervalMs);
     connect(m_telemetryTimer, &QTimer::timeout, this, &SimulatorEngine::sendTelemetryNow);
 
-    if (m_config.persistState)
+    if (isGpsMode()) {
+        m_gpsTimer = new QTimer(this);
+        m_gpsTimer->setInterval(qMax(20, config.gpsIntervalMs));
+        connect(m_gpsTimer, &QTimer::timeout, this, &SimulatorEngine::sendGpsPeriodic);
+    }
+    if (isFeederMode()) {
+        m_feederAutoTimer = new QTimer(this);
+        m_feederAutoTimer->setInterval(qMax(20, config.feederAutoCheckIntervalMs));
+        connect(m_feederAutoTimer, &QTimer::timeout, this, &SimulatorEngine::evaluateFeederAuto);
+        m_feederAutoTimer->start();
+    }
+
+    if (m_config.persistState && !isGpsMode())
         loadPersistedState();
 }
 
 DeviceSnapshot SimulatorEngine::snapshot() const
 {
+    if (isGpsMode()) {
+        // Protocol placeholder snapshot for gps_tracker hello: not an environment/feeder device.
+        return DeviceSnapshot();
+    }
     DeviceSnapshot value;
     value.mode = m_mode;
     value.lightOn = m_lightOn;
@@ -48,11 +81,38 @@ DeviceSnapshot SimulatorEngine::snapshot() const
     value.hasFeeder = m_config.role == QStringLiteral("all_in_one") || m_config.role == QStringLiteral("feeder");
     value.feederCapacityG = value.hasFeeder ? m_capacityG : 0.0;
     value.feederStockG = value.hasFeeder ? m_stockG : 0.0;
+    if (value.hasFeeder) {
+        value.feederAutoMode = isFeederMode() ? m_feederAutoMode : false;
+        value.feederAutoThresholdG = isFeederMode() ? m_feederAutoThresholdG : 0.0;
+        value.feederAutoAddG = isFeederMode() ? m_feederAutoAddG : 0.0;
+    }
     return value;
+}
+
+QString SimulatorEngine::gpsStateSummary() const
+{
+    if (m_gpsFixStatus == QStringLiteral("fixed")) {
+        return QStringLiteral("gps status=fixed lat=%1 lon=%2")
+            .arg(m_gpsLatitude, 0, 'f', 6)
+            .arg(m_gpsLongitude, 0, 'f', 6);
+    }
+    return QStringLiteral("gps status=%1 valid=false").arg(m_gpsFixStatus);
 }
 
 QString SimulatorEngine::stateSummary() const
 {
+    if (isFeederMode()) {
+        return QStringLiteral("feeder stock=%1/%2 g auto=%3 threshold=%4 add=%5 feed_count=%6 auto_refills=%7 dispensed=%8 g source=%9")
+            .arg(m_stockG, 0, 'f', 1)
+            .arg(m_capacityG, 0, 'f', 1)
+            .arg(m_feederAutoMode ? QStringLiteral("on") : QStringLiteral("off"))
+            .arg(m_feederAutoThresholdG, 0, 'f', 1)
+            .arg(m_feederAutoAddG, 0, 'f', 1)
+            .arg(m_feedCount)
+            .arg(m_autoRefillCount)
+            .arg(m_totalDispensedG, 0, 'f', 1)
+            .arg(m_config.source);
+    }
     return QStringLiteral("mode=%1 light=%2 motor=%3 stock=%4/%5 temp=%6 hum=%7 lux=%8")
         .arg(m_mode)
         .arg(m_lightOn ? QStringLiteral("on") : QStringLiteral("off"))
@@ -86,8 +146,18 @@ void SimulatorEngine::onTransportConnected()
 
     sendHello();
     m_heartbeatTimer->start();
-    m_telemetryTimer->start();
-    emit logLine(QStringLiteral("TX"), QStringLiteral("hello seq=1; %1").arg(stateSummary()), false);
+    if (isGpsMode()) {
+        if (m_gpsTimer)
+            m_gpsTimer->start();
+        sendGpsNow();
+        emit logLine(QStringLiteral("TX"), QStringLiteral("hello seq=1 (gps_tracker); %1").arg(gpsStateSummary()), false);
+    } else if (isFeederMode()) {
+        // A dedicated feeder has no environment sensors; only hello/heartbeat/ACK/status.
+        emit logLine(QStringLiteral("TX"), QStringLiteral("hello seq=1 (feeder); %1").arg(stateSummary()), false);
+    } else {
+        m_telemetryTimer->start();
+        emit logLine(QStringLiteral("TX"), QStringLiteral("hello seq=1; %1").arg(stateSummary()), false);
+    }
 }
 
 void SimulatorEngine::onTransportDisconnected()
@@ -97,6 +167,8 @@ void SimulatorEngine::onTransportDisconnected()
     m_transportActive = false;
     m_heartbeatTimer->stop();
     m_telemetryTimer->stop();
+    if (m_gpsTimer)
+        m_gpsTimer->stop();
     clearPendingCommands();
     m_pendingRequests.clear();
     m_ackCache.clear();
@@ -123,11 +195,21 @@ void SimulatorEngine::sendHello()
     payload.insert(QStringLiteral("model"), m_config.model);
     payload.insert(QStringLiteral("firmware_version"), m_config.firmwareVersion);
     payload.insert(QStringLiteral("heartbeat_interval_ms"), m_config.heartbeatIntervalMs);
-    payload.insert(QStringLiteral("capabilities"), QJsonArray{
-        QStringLiteral("telemetry"), QStringLiteral("heartbeat"), QStringLiteral("light"),
-        QStringLiteral("motor"), QStringLiteral("mode"), QStringLiteral("thresholds"),
-        QStringLiteral("feeder")
-    });
+    if (isGpsMode()) {
+        payload.insert(QStringLiteral("capabilities"), QJsonArray{
+            QStringLiteral("heartbeat"), QStringLiteral("gps")
+        });
+    } else if (isFeederMode()) {
+        payload.insert(QStringLiteral("capabilities"), QJsonArray{
+            QStringLiteral("heartbeat"), QStringLiteral("feeder")
+        });
+    } else {
+        payload.insert(QStringLiteral("capabilities"), QJsonArray{
+            QStringLiteral("telemetry"), QStringLiteral("heartbeat"), QStringLiteral("light"),
+            QStringLiteral("motor"), QStringLiteral("mode"), QStringLiteral("thresholds"),
+            QStringLiteral("feeder")
+        });
+    }
     payload.insert(QStringLiteral("state"), snapshot().toJson());
     emit outboundMessage(makeMessage(QStringLiteral("hello"), payload));
 }
@@ -143,7 +225,7 @@ void SimulatorEngine::sendHeartbeat()
 
 void SimulatorEngine::sendStatus(const QString &reasonCode, const QStringList &changed)
 {
-    if (!m_transportActive)
+    if (!m_transportActive || isGpsMode())
         return;
     QJsonObject payload;
     payload.insert(QStringLiteral("reason_code"), reasonCode);
@@ -157,14 +239,14 @@ void SimulatorEngine::sendStatus(const QString &reasonCode, const QStringList &c
 
 void SimulatorEngine::sendTelemetryNow()
 {
-    if (!m_transportActive)
+    if (!m_transportActive || isGpsMode() || isFeederMode())
         return;
     sendTelemetry();
 }
 
 void SimulatorEngine::sendTelemetry()
 {
-    if (!m_transportActive)
+    if (!m_transportActive || isGpsMode() || isFeederMode())
         return;
 
     QJsonObject payload;
@@ -206,6 +288,90 @@ void SimulatorEngine::sendTelemetry()
 
     if (m_mode == QStringLiteral("auto"))
         evaluateAuto(m_currentTemp, m_currentHumidity, m_currentLight);
+}
+
+QJsonObject SimulatorEngine::buildGpsPayload() const
+{
+    QJsonObject payload;
+    payload.insert(QStringLiteral("valid"), m_gpsFixStatus == QStringLiteral("fixed"));
+    payload.insert(QStringLiteral("status"), m_gpsFixStatus);
+    if (m_gpsFixStatus == QStringLiteral("fixed")) {
+        // Coordinates are decimal degrees (WGS84-style); Qt validates finite/range limits.
+        payload.insert(QStringLiteral("latitude"), m_gpsLatitude);
+        payload.insert(QStringLiteral("longitude"), m_gpsLongitude);
+    }
+    return payload;
+}
+
+void SimulatorEngine::sendGpsNow()
+{
+    if (!m_transportActive || !isGpsMode())
+        return;
+    emit outboundMessage(makeMessage(QStringLiteral("gps"), buildGpsPayload()));
+    emit logLine(QStringLiteral("TX"), gpsStateSummary(), false);
+}
+
+void SimulatorEngine::advanceGpsPosition()
+{
+    if (!m_gpsAutoUpdate || m_gpsFixStatus != QStringLiteral("fixed"))
+        return;
+    // Keep boundary tests stable; only advance while inside geographic limits.
+    const double nextLat = m_gpsLatitude + m_config.gpsStepLatitude;
+    const double nextLon = m_gpsLongitude + m_config.gpsStepLongitude;
+    if (std::isfinite(nextLat) && nextLat >= -90.0 && nextLat <= 90.0)
+        m_gpsLatitude = std::round(nextLat * 1e6) / 1e6;
+    if (std::isfinite(nextLon) && nextLon >= -180.0 && nextLon <= 180.0)
+        m_gpsLongitude = std::round(nextLon * 1e6) / 1e6;
+}
+
+void SimulatorEngine::sendGpsPeriodic()
+{
+    if (!m_transportActive || !isGpsMode())
+        return;
+    advanceGpsPosition();
+    sendGpsNow();
+    emit stateChanged();
+}
+
+void SimulatorEngine::setGpsFixStatus(const QString &status)
+{
+    if (!isGpsMode())
+        return;
+    const QString normalized = status.trimmed().toLower();
+    if (!isGpsFixStatus(normalized)) {
+        emit logLine(QStringLiteral("SYS"), QStringLiteral("忽略非法 GPS 状态: %1").arg(status), true);
+        return;
+    }
+    if (m_gpsFixStatus == normalized)
+        return;
+    m_gpsFixStatus = normalized;
+    emit stateChanged();
+    emit logLine(QStringLiteral("SYS"), QStringLiteral("GPS 模拟状态切换: %1").arg(m_gpsFixStatus), false);
+}
+
+void SimulatorEngine::setGpsPosition(double latitude, double longitude)
+{
+    if (!isGpsMode())
+        return;
+    if (!std::isfinite(latitude) || !std::isfinite(longitude)) {
+        emit logLine(QStringLiteral("SYS"), QStringLiteral("忽略非有限 GPS 坐标"), true);
+        return;
+    }
+    if (m_gpsLatitude == latitude && m_gpsLongitude == longitude)
+        return;
+    m_gpsLatitude = latitude;
+    m_gpsLongitude = longitude;
+    emit stateChanged();
+}
+
+void SimulatorEngine::setGpsAutoUpdate(bool enabled)
+{
+    if (!isGpsMode() || m_gpsAutoUpdate == enabled)
+        return;
+    m_gpsAutoUpdate = enabled;
+    emit stateChanged();
+    emit logLine(QStringLiteral("SYS"), enabled ? QStringLiteral("GPS 自动位置更新：开启")
+                                               : QStringLiteral("GPS 自动位置更新：关闭"), false);
 }
 
 void SimulatorEngine::evaluateAuto(double temperatureC, double humidityPct, double lightLux)
@@ -253,6 +419,13 @@ void SimulatorEngine::handleIncomingFrame(const QByteArray &frame)
                                           .arg(requestId, command,
                                                QString::fromUtf8(QJsonDocument(params).toJson(QJsonDocument::Compact))), false);
 
+    if (isGpsMode()) {
+        // GPS trackers are not controllable environment devices; reject without mutating state.
+        sendAck(requestId, command, false, QStringLiteral("rejected"),
+                QStringLiteral("UNSUPPORTED_ROLE"), QStringLiteral("GPS 模拟设备不支持控制命令"), QJsonObject());
+        return;
+    }
+
     if (m_pendingRequests.contains(requestId)) {
         emit logLine(QStringLiteral("RX"), QStringLiteral("重复命令 %1 仍在执行，忽略").arg(requestId), true);
         return;
@@ -284,6 +457,14 @@ void SimulatorEngine::handleIncomingFrame(const QByteArray &frame)
 void SimulatorEngine::executeCommand(const QString &requestId, const QString &command, const QJsonObject &params)
 {
     m_pendingRequests.remove(requestId);
+
+    if (isFeederMode() && command != QStringLiteral("feed") && command != QStringLiteral("refill")
+        && command != QStringLiteral("set_feeder_auto")) {
+        sendAck(requestId, command, false, QStringLiteral("rejected"),
+                QStringLiteral("UNKNOWN_COMMAND"),
+                QStringLiteral("模拟投喂器仅支持 feed/refill/set_feeder_auto 命令"), QJsonObject());
+        return;
+    }
 
     if (m_failMode == FailMode::Always || m_failMode == FailMode::Next) {
         if (m_failMode == FailMode::Next) {
@@ -358,6 +539,8 @@ void SimulatorEngine::executeCommand(const QString &requestId, const QString &co
             errorMessage = QStringLiteral("模拟储粮余量不足：需要 %1 g，现有 %2 g").arg(weight, 0, 'f', 1).arg(m_stockG, 0, 'f', 1);
         } else {
             m_stockG = qMax(0.0, m_stockG - weight);
+            m_totalDispensedG += weight;
+            ++m_feedCount;
             result.insert(QStringLiteral("dispensed_g"), weight);
             result.insert(QStringLiteral("remaining_g"), m_stockG);
         }
@@ -374,6 +557,26 @@ void SimulatorEngine::executeCommand(const QString &requestId, const QString &co
             result.insert(QStringLiteral("added_g"), amount);
             result.insert(QStringLiteral("remaining_g"), m_stockG);
         }
+    } else if (command == QStringLiteral("set_feeder_auto")) {
+        if (!isFeederMode()) {
+            success = false;
+            status = QStringLiteral("rejected");
+            errorCode = QStringLiteral("UNKNOWN_COMMAND");
+            errorMessage = QStringLiteral("当前设备不支持自动补粮规则");
+        } else {
+            const bool enabled = params.value(QStringLiteral("enabled")).toBool();
+            const double threshold = params.value(QStringLiteral("threshold_g")).toDouble();
+            const double add = params.value(QStringLiteral("add_g")).toDouble();
+            if (!setFeederAutoRule(enabled, threshold, add, &errorMessage)) {
+                success = false;
+                status = QStringLiteral("rejected");
+                errorCode = QStringLiteral("INVALID_PARAMS");
+            } else {
+                result.insert(QStringLiteral("auto_mode"), m_feederAutoMode);
+                result.insert(QStringLiteral("threshold_g"), m_feederAutoThresholdG);
+                result.insert(QStringLiteral("add_g"), m_feederAutoAddG);
+            }
+        }
     } else {
         success = false;
         status = QStringLiteral("rejected");
@@ -386,6 +589,8 @@ void SimulatorEngine::executeCommand(const QString &requestId, const QString &co
         emit stateChanged();
         sendAck(requestId, command, true, status, QString(), QString(), result);
         sendStatus(QStringLiteral("CMD_%1").arg(command.toUpper()), QStringList{command});
+        if (isFeederMode())
+            evaluateFeederAuto();
     } else {
         sendAck(requestId, command, false, status, errorCode, errorMessage, result);
     }
@@ -491,6 +696,75 @@ void SimulatorEngine::setBaseValues(double temperatureC, double humidityPct, dou
     }
 }
 
+void SimulatorEngine::setStockG(double stockG)
+{
+    if (isGpsMode())
+        return;
+    m_stockG = qBound(0.0, stockG, m_capacityG);
+    saveState();
+    emit stateChanged();
+    emit logLine(QStringLiteral("SYS"),
+                 QStringLiteral("本地设置模拟储粮余量：%1 / %2 g%3")
+                     .arg(m_stockG, 0, 'f', 1)
+                     .arg(m_capacityG, 0, 'f', 1)
+                     .arg(m_transportActive ? QString() : QStringLiteral("（未连接 Qt，将在上线/重连后同步）")),
+                 false);
+    if (m_transportActive)
+        sendStatus(QStringLiteral("LOCAL_STOCK_SET"), QStringList{QStringLiteral("feeder")});
+    else if (isFeederMode())
+        evaluateFeederAuto();
+}
+
+bool SimulatorEngine::setFeederAutoRule(bool enabled, double thresholdG, double addG, QString *error)
+{
+    const auto fail = [error](const QString &message) {
+        if (error)
+            *error = message;
+        return false;
+    };
+    if (!isFeederMode())
+        return fail(QStringLiteral("只有独立投喂器模拟器支持自动补粮规则"));
+    if (!std::isfinite(thresholdG) || !std::isfinite(addG) || thresholdG <= 0.0 || addG <= 0.0
+        || thresholdG > m_capacityG + 1e-6 || addG > m_capacityG + 1e-6)
+        return fail(QStringLiteral("自动补粮阈值和补粮量必须大于 0 且不超过容量 %1 g").arg(m_capacityG, 0, 'f', 1));
+    m_feederAutoMode = enabled;
+    m_feederAutoThresholdG = thresholdG;
+    m_feederAutoAddG = addG;
+    emit stateChanged();
+    emit logLine(QStringLiteral("SYS"),
+                 QStringLiteral("自动补粮规则已更新：%1，阈值 %2 g，每次补粮 %3 g")
+                     .arg(enabled ? QStringLiteral("开启") : QStringLiteral("关闭"))
+                     .arg(thresholdG, 0, 'f', 1)
+                     .arg(addG, 0, 'f', 1),
+                 false);
+    return true;
+}
+
+void SimulatorEngine::evaluateFeederAuto()
+{
+    if (!isFeederMode() || !m_feederAutoMode || m_capacityG <= 0.0)
+        return;
+    if (m_stockG >= m_feederAutoThresholdG - 1e-9)
+        return;
+    const double before = m_stockG;
+    const double amount = qMin(m_feederAutoAddG, m_capacityG - m_stockG);
+    if (amount <= 1e-9)
+        return;
+    m_stockG += amount;
+    ++m_autoRefillCount;
+    saveState();
+    emit stateChanged();
+    emit logLine(QStringLiteral("SYS"),
+                 QStringLiteral("自动补粮触发：余量 %1 g 低于阈值 %2 g，自动补粮 %3 g，当前 %4 g")
+                     .arg(before, 0, 'f', 1)
+                     .arg(m_feederAutoThresholdG, 0, 'f', 1)
+                     .arg(amount, 0, 'f', 1)
+                     .arg(m_stockG, 0, 'f', 1),
+                 false);
+    if (m_transportActive)
+        sendStatus(QStringLiteral("AUTO_REFILL"), QStringList{QStringLiteral("feeder")});
+}
+
 void SimulatorEngine::resetRandom(quint32 seed)
 {
     m_config.randomSeed = seed;
@@ -502,12 +776,29 @@ void SimulatorEngine::resetRandom(quint32 seed)
 
 void SimulatorEngine::resetState()
 {
+    if (isGpsMode()) {
+        m_gpsFixStatus = isGpsFixStatus(m_config.gpsStatus) ? m_config.gpsStatus : QStringLiteral("searching");
+        m_gpsLatitude = m_config.gpsLatitude;
+        m_gpsLongitude = m_config.gpsLongitude;
+        m_gpsAutoUpdate = m_config.gpsAutoUpdate;
+        emit stateChanged();
+        emit logLine(QStringLiteral("SYS"), QStringLiteral("GPS 模拟状态已恢复默认：%1").arg(gpsStateSummary()), false);
+        if (m_transportActive)
+            sendGpsNow();
+        return;
+    }
     m_mode = QStringLiteral("auto");
     m_lightOn = false;
     m_motorOn = false;
     m_thresholds = Thresholds();
     m_capacityG = m_config.capacityG;
     m_stockG = m_config.initialStockG;
+    m_totalDispensedG = 0.0;
+    m_feedCount = 0;
+    m_feederAutoMode = false;
+    m_feederAutoThresholdG = m_config.feederAutoThresholdG;
+    m_feederAutoAddG = m_config.feederAutoAddG;
+    m_autoRefillCount = 0;
     m_currentTemp = m_config.baseTemperatureC;
     m_currentHumidity = m_config.baseHumidityPct;
     m_currentLight = m_config.baseLightLux;
@@ -529,7 +820,7 @@ void SimulatorEngine::resetState()
 
 bool SimulatorEngine::loadPersistedState()
 {
-    if (m_config.stateFilePath.isEmpty())
+    if (isGpsMode() || m_config.stateFilePath.isEmpty())
         return false;
     QFile file(m_config.stateFilePath);
     if (!file.open(QIODevice::ReadOnly))
@@ -554,12 +845,25 @@ bool SimulatorEngine::loadPersistedState()
         m_capacityG = capacity;
         m_stockG = stock;
     }
+    if (isFeederMode()) {
+        if (root.contains(QStringLiteral("auto_mode")))
+            m_feederAutoMode = root.value(QStringLiteral("auto_mode")).toBool(m_feederAutoMode);
+        const double threshold = root.value(QStringLiteral("auto_threshold_g")).toDouble(m_feederAutoThresholdG);
+        const double add = root.value(QStringLiteral("auto_add_g")).toDouble(m_feederAutoAddG);
+        if (std::isfinite(threshold) && threshold > 0.0 && threshold <= m_capacityG + 1e-6
+            && std::isfinite(add) && add > 0.0 && add <= m_capacityG + 1e-6) {
+            m_feederAutoThresholdG = threshold;
+            m_feederAutoAddG = add;
+        } else {
+            m_feederAutoMode = false;
+        }
+    }
     return true;
 }
 
 void SimulatorEngine::saveState()
 {
-    if (!m_config.persistState || m_config.stateFilePath.isEmpty())
+    if (isGpsMode() || !m_config.persistState || m_config.stateFilePath.isEmpty())
         return;
     QJsonObject root;
     root.insert(QStringLiteral("mode"), m_mode);
@@ -568,6 +872,11 @@ void SimulatorEngine::saveState()
     root.insert(QStringLiteral("thresholds"), m_thresholds.toJson());
     root.insert(QStringLiteral("capacity_g"), m_capacityG);
     root.insert(QStringLiteral("stock_g"), m_stockG);
+    if (isFeederMode()) {
+        root.insert(QStringLiteral("auto_mode"), m_feederAutoMode);
+        root.insert(QStringLiteral("auto_threshold_g"), m_feederAutoThresholdG);
+        root.insert(QStringLiteral("auto_add_g"), m_feederAutoAddG);
+    }
     QSaveFile file(m_config.stateFilePath);
     if (!file.open(QIODevice::WriteOnly))
         return;

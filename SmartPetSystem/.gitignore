@@ -12,3 +12,4 @@ CMakeCache.txt
 *.log
 .vscode/
 .idea/
+smartpet_config.h

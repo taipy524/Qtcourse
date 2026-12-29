@@ -7,6 +7,9 @@
 extern "C" {
 #endif
 
+/* Create the shared init mutex before starting tasks that call sp_device_init(). */
+SpHwStatus sp_device_init_guard_init(void);
+
 /* Device service: single owner of hardware state and control. */
 SpHwStatus sp_device_init(void);
 SpHwStatus sp_device_read_sample(SpEnvironmentSample *sample);

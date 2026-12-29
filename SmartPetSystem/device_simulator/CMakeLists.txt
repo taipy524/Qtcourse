@@ -12,9 +12,19 @@ add_executable(smartpet_simulator
 )
 target_link_libraries(smartpet_simulator PRIVATE smartpet_simulator_core Qt5::Widgets)
 set_target_properties(smartpet_simulator PROPERTIES OUTPUT_NAME "smartpet_simulator")
+
+add_executable(smartpet_feeding_simulator
+    src/feeding_simulator_main.cpp
+    src/feeding_simulator_window.h src/feeding_simulator_window.cpp
+)
+target_link_libraries(smartpet_feeding_simulator PRIVATE smartpet_simulator_core Qt5::Widgets)
+set_target_properties(smartpet_feeding_simulator PROPERTIES OUTPUT_NAME "smartpet_feeding_simulator")
+
 if(WIN32)
     set_target_properties(smartpet_simulator PROPERTIES WIN32_EXECUTABLE TRUE)
+    set_target_properties(smartpet_feeding_simulator PROPERTIES WIN32_EXECUTABLE TRUE)
     if(TARGET Qt5::WinMain)
         target_link_libraries(smartpet_simulator PRIVATE Qt5::WinMain)
+        target_link_libraries(smartpet_feeding_simulator PRIVATE Qt5::WinMain)
     endif()
 endif()

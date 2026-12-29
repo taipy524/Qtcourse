@@ -21,6 +21,8 @@ public:
     QString lastError() const { return m_lastError; }
 
     bool initializeSchema(QString *error = nullptr);
+    // Forward-only, transactional migrations (current target: schema version 2 / gps_location).
+    bool migrateSchema(QString *error = nullptr);
     void reportError(const QString &context, const QString &error);
 
 signals:

@@ -1,5 +1,5 @@
 {
-  "host": "127.0.0.1",
+  "host": "192.168.43.4",
   "port": 45678,
   "device_id": "sim-hub-001",
   "telemetry_interval_ms": 1000,

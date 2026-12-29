@@ -10,6 +10,7 @@
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
+#include <QFrame>
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -18,7 +19,9 @@
 #include <QLineEdit>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSignalBlocker>
+#include <QSizePolicy>
 #include <QTabWidget>
 #include <QTableView>
 #include <QTimeEdit>
@@ -128,6 +131,7 @@ FeedingPage::FeedingPage(FeedingService *feedingService, PetService *petService,
     m_recordModel->setTable({QStringLiteral("发生时间"), QStringLiteral("宠物"), QStringLiteral("计划"), QStringLiteral("触发"),
                              QStringLiteral("计划(g)"), QStringLiteral("实际(g)"), QStringLiteral("状态"),
                              QStringLiteral("数据来源"), QStringLiteral("失败原因")}, {});
+    setObjectName(QStringLiteral("feedingPage"));
     auto *root = new QVBoxLayout(this);
     root->setContentsMargins(18, 16, 18, 16);
     root->setSpacing(10);
@@ -194,17 +198,29 @@ FeedingPage::FeedingPage(FeedingService *feedingService, PetService *petService,
 
     // ---------------- Feed & stock tab ----------------
     auto *feedTab = new QWidget(tabs);
-    auto *feedLayout = new QVBoxLayout(feedTab);
+    auto *feedOuterLayout = new QVBoxLayout(feedTab);
+    feedOuterLayout->setContentsMargins(0, 0, 0, 0);
+    feedOuterLayout->setSpacing(0);
+    auto *feedScroll = new QScrollArea(feedTab);
+    feedScroll->setWidgetResizable(true);
+    feedScroll->setFrameShape(QFrame::NoFrame);
+    feedScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    feedScroll->setStyleSheet(QStringLiteral("QScrollArea { background: transparent; border: none; }"));
+    feedScroll->viewport()->setAutoFillBackground(false);
+    auto *feedContent = new QWidget;
+    feedContent->setAutoFillBackground(false);
+    auto *feedLayout = new QVBoxLayout(feedContent);
     feedLayout->setContentsMargins(10, 12, 10, 10);
     feedLayout->setSpacing(12);
 
-    auto *stockGroup = new QGroupBox(QStringLiteral("模拟储粮余量（软件模拟值，不是传感器称重）"), feedTab);
+    auto *stockGroup = new QGroupBox(QStringLiteral("模拟余量"), feedTab);
     auto *stockLayout = new QGridLayout(stockGroup);
+    stockLayout->setHorizontalSpacing(12);
+    stockLayout->setVerticalSpacing(10);
     m_feederOnlineLabel = new QLabel(stockGroup);
     m_stockLabel = new QLabel(QStringLiteral("-- g"), stockGroup);
     m_stockLabel->setObjectName(QStringLiteral("bigNumber"));
     m_capacityLabel = new QLabel(QStringLiteral("容量 -- g"), stockGroup);
-    m_feederSourceLabel = new QLabel(QStringLiteral("来源：--"), stockGroup);
     m_stockBar = new QProgressBar(stockGroup);
     m_stockBar->setTextVisible(false);
     m_stockBar->setRange(0, 1000);
@@ -217,23 +233,67 @@ FeedingPage::FeedingPage(FeedingService *feedingService, PetService *petService,
     m_lowThresholdSpin->setSuffix(QStringLiteral(" g"));
     m_lowThresholdSpin->setValue(m_feedingService->lowStockThreshold());
     m_saveThresholdButton = new QPushButton(QStringLiteral("保存低余量阈值"), stockGroup);
-    stockLayout->addWidget(m_feederOnlineLabel, 0, 0, 1, 4);
+    stockLayout->addWidget(m_feederOnlineLabel, 0, 0, 1, 3);
     stockLayout->addWidget(new QLabel(QStringLiteral("当前模拟余量"), stockGroup), 1, 0);
     stockLayout->addWidget(m_stockLabel, 1, 1);
     stockLayout->addWidget(m_capacityLabel, 1, 2);
-    stockLayout->addWidget(m_feederSourceLabel, 1, 3);
-    stockLayout->addWidget(m_stockBar, 2, 0, 1, 4);
+    stockLayout->addWidget(m_stockBar, 2, 0, 1, 3);
     stockLayout->addWidget(new QLabel(QStringLiteral("低余量报警阈值"), stockGroup), 3, 0);
     stockLayout->addWidget(m_lowThresholdSpin, 3, 1);
     stockLayout->addWidget(m_saveThresholdButton, 3, 2);
-    stockLayout->setColumnStretch(3, 1);
+    stockLayout->setColumnStretch(1, 1);
+    stockLayout->setColumnStretch(2, 1);
     feedLayout->addWidget(stockGroup);
+
+    auto *autoGroup = new QGroupBox(QStringLiteral("自动补粮"), feedTab);
+    auto *autoLayout = new QGridLayout(autoGroup);
+    autoLayout->setHorizontalSpacing(10);
+    autoLayout->setVerticalSpacing(8);
+    m_autoStateLabel = new QLabel(QStringLiteral("自动补粮：--"), autoGroup);
+    m_autoStateLabel->setWordWrap(true);
+    m_autoStateLabel->setStyleSheet(QStringLiteral("font-weight: 600; color: #334155;"));
+    m_feederAutoCheck = new QCheckBox(QStringLiteral("启用自动补粮"), autoGroup);
+    m_feederAutoCheck->setToolTip(QStringLiteral("开启后，模拟器检测到当前余量低于低粮阈值时自动补粮，并同步到 Qt"));
+    m_autoThresholdSpin = new QDoubleSpinBox(autoGroup);
+    m_autoThresholdSpin->setRange(1.0, 5000.0);
+    m_autoThresholdSpin->setDecimals(1);
+    m_autoThresholdSpin->setSingleStep(10.0);
+    m_autoThresholdSpin->setSuffix(QStringLiteral(" g"));
+    m_autoThresholdSpin->setValue(100.0);
+    m_autoAddSpin = new QDoubleSpinBox(autoGroup);
+    m_autoAddSpin->setRange(1.0, 5000.0);
+    m_autoAddSpin->setDecimals(1);
+    m_autoAddSpin->setSingleStep(10.0);
+    m_autoAddSpin->setSuffix(QStringLiteral(" g"));
+    m_autoAddSpin->setValue(100.0);
+    m_applyAutoButton = new QPushButton(QStringLiteral("下发自动补粮规则"), autoGroup);
+    m_applyAutoButton->setObjectName(QStringLiteral("primaryButton"));
+    auto *autoHint = new QLabel(
+        QStringLiteral("规则：当前模拟余量低于低粮阈值时，模拟器自动补入“每次补粮量”，不超过容量；阈值和补粮量都不能超过投喂器容量。"), autoGroup);
+    autoHint->setObjectName(QStringLiteral("hintLabel"));
+    autoHint->setWordWrap(true);
+    autoLayout->setColumnMinimumWidth(2, 64);
+    autoLayout->setColumnMinimumWidth(4, 64);
+    autoLayout->addWidget(m_autoStateLabel, 0, 0, 1, 6);
+    autoLayout->addWidget(m_feederAutoCheck, 1, 0, 1, 2);
+    autoLayout->addWidget(new QLabel(QStringLiteral("低粮阈值"), autoGroup), 1, 2);
+    autoLayout->addWidget(m_autoThresholdSpin, 1, 3);
+    autoLayout->addWidget(new QLabel(QStringLiteral("每次补粮"), autoGroup), 1, 4);
+    autoLayout->addWidget(m_autoAddSpin, 1, 5);
+    autoLayout->addWidget(m_applyAutoButton, 2, 0, 1, 2);
+    autoLayout->addWidget(autoHint, 3, 0, 1, 6);
+    autoLayout->setColumnStretch(1, 1);
+    autoLayout->setColumnStretch(3, 1);
+    autoLayout->setColumnStretch(5, 1);
+    feedLayout->addWidget(autoGroup);
 
     auto *actionRow = new QHBoxLayout;
     actionRow->setSpacing(12);
 
-    auto *feedGroup = new QGroupBox(QStringLiteral("手动模拟投喂"), feedTab);
-    auto *feedForm = new QFormLayout(feedGroup);
+    auto *feedGroup = new QGroupBox(QStringLiteral("投喂"), feedTab);
+    auto *feedOuter = new QVBoxLayout(feedGroup);
+    feedOuter->setSpacing(10);
+    auto *feedForm = new QFormLayout;
     m_feedPetCombo = new QComboBox(feedGroup);
     m_feedWeightSpin = new QDoubleSpinBox(feedGroup);
     m_feedWeightSpin->setRange(1.0, 500.0);
@@ -241,36 +301,50 @@ FeedingPage::FeedingPage(FeedingService *feedingService, PetService *petService,
     m_feedWeightSpin->setSingleStep(5.0);
     m_feedWeightSpin->setSuffix(QStringLiteral(" g（软件模拟）"));
     m_feedWeightSpin->setValue(30.0);
-    m_feedButton = new QPushButton(QStringLiteral("发送模拟投喂命令"), feedGroup);
+    m_feedButton = new QPushButton(QStringLiteral("投喂"), feedGroup);
     m_feedButton->setObjectName(QStringLiteral("primaryButton"));
     feedForm->addRow(QStringLiteral("投喂对象"), m_feedPetCombo);
-    feedForm->addRow(QStringLiteral("模拟投喂重量"), m_feedWeightSpin);
-    feedForm->addRow(QString(), m_feedButton);
-    auto *feedHint = new QLabel(QStringLiteral("点击后仅发送命令；模拟器校验并扣减余量，ACK 返回后才记为“完成”。"), feedGroup);
-    feedHint->setObjectName(QStringLiteral("hintLabel"));
-    feedHint->setWordWrap(true);
-    feedForm->addRow(feedHint);
+    feedForm->addRow(QStringLiteral("投喂重量"), m_feedWeightSpin);
+    feedOuter->addLayout(feedForm);
+    feedOuter->addStretch(1);
+    feedOuter->addWidget(m_feedButton);
+    m_feedHint = new QLabel(QStringLiteral("点击后仅发送命令；模拟器校验并扣减余量，ACK 返回后才记为“完成”。"), feedGroup);
+    m_feedHint->setObjectName(QStringLiteral("hintLabel"));
+    m_feedHint->setWordWrap(true);
+    m_feedHint->setMinimumHeight(40);
+    feedOuter->addWidget(m_feedHint);
     actionRow->addWidget(feedGroup, 1);
 
-    auto *refillGroup = new QGroupBox(QStringLiteral("补充模拟储粮"), feedTab);
-    auto *refillForm = new QFormLayout(refillGroup);
+    auto *refillGroup = new QGroupBox(QStringLiteral("添加饲料"), feedTab);
+    auto *refillOuter = new QVBoxLayout(refillGroup);
+    refillOuter->setSpacing(10);
+    auto *refillForm = new QFormLayout;
     m_refillSpin = new QDoubleSpinBox(refillGroup);
     m_refillSpin->setRange(1.0, 5000.0);
     m_refillSpin->setDecimals(1);
     m_refillSpin->setSingleStep(20.0);
     m_refillSpin->setSuffix(QStringLiteral(" g（软件模拟）"));
     m_refillSpin->setValue(100.0);
-    m_refillButton = new QPushButton(QStringLiteral("发送补充储粮命令"), refillGroup);
-    refillForm->addRow(QStringLiteral("补充数量"), m_refillSpin);
-    refillForm->addRow(QString(), m_refillButton);
-    auto *refillHint = new QLabel(QStringLiteral("补充量与现有余量之和不能超过容量，超限时设备拒绝且不部分补充。"), refillGroup);
+    m_refillButton = new QPushButton(QStringLiteral("添加饲料"), refillGroup);
+    m_refillButton->setObjectName(QStringLiteral("primaryButton"));
+    refillForm->addRow(QStringLiteral("添加数量"), m_refillSpin);
+    refillOuter->addLayout(refillForm);
+    refillOuter->addStretch(1);
+    refillOuter->addWidget(m_refillButton);
+    auto *refillHint = new QLabel(QStringLiteral("无需选择宠物，喂食器在线即可使用；添加量与现有余量之和不能超过容量。"), refillGroup);
     refillHint->setObjectName(QStringLiteral("hintLabel"));
     refillHint->setWordWrap(true);
-    refillForm->addRow(refillHint);
-    actionRow->addWidget(refillGroup, 1);
+    refillHint->setMinimumHeight(40);
+    refillOuter->addWidget(refillHint);
+    // Put manual add-food first: it is independent of pet selection and always the primary feeder action.
+    actionRow->insertWidget(0, refillGroup, 1);
+    actionRow->removeWidget(feedGroup);
+    actionRow->addWidget(feedGroup, 1);
     feedLayout->addLayout(actionRow);
     feedLayout->addStretch();
-    tabs->addTab(feedTab, QStringLiteral("模拟投喂与储粮"));
+    feedScroll->setWidget(feedContent);
+    feedOuterLayout->addWidget(feedScroll);
+    tabs->addTab(feedTab, QStringLiteral("喂食器与粮食"));
 
     // ---------------- Records tab ----------------
     auto *recordsTab = new QWidget(tabs);
@@ -343,6 +417,12 @@ FeedingPage::FeedingPage(FeedingService *feedingService, PetService *petService,
     connect(m_togglePlanButton, &QPushButton::clicked, this, &FeedingPage::togglePlan);
     connect(m_feedButton, &QPushButton::clicked, this, &FeedingPage::feedNow);
     connect(m_refillButton, &QPushButton::clicked, this, &FeedingPage::refillNow);
+    connect(m_applyAutoButton, &QPushButton::clicked, this, &FeedingPage::applyFeederAuto);
+    connect(m_feederAutoCheck, &QCheckBox::toggled, this, [this](bool) { m_autoDirty = true; });
+    connect(m_autoThresholdSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+            this, [this](double) { m_autoDirty = true; });
+    connect(m_autoAddSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+            this, [this](double) { m_autoDirty = true; });
     connect(m_saveThresholdButton, &QPushButton::clicked, this, &FeedingPage::saveLowThreshold);
     connect(m_feedPetCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &FeedingPage::updateActionAvailability);
     connect(m_recordDate, &QDateEdit::dateChanged, this, &FeedingPage::reloadRecords);
@@ -533,8 +613,10 @@ void FeedingPage::togglePlan()
 
 void FeedingPage::reloadFeeder()
 {
-    const QString deviceId = m_deviceService->primaryDeviceId();
+    const QString deviceId = m_feedingService->feederDeviceId();
     const bool hasDevice = !deviceId.isEmpty() && m_deviceService->hasDevice(deviceId);
+    const DeviceService::DeviceState deviceState = hasDevice ? m_deviceService->state(deviceId)
+                                                             : DeviceService::DeviceState();
     const bool online = hasDevice && m_deviceService->isOnline(deviceId);
     const FeederState state = m_feedingService->currentFeederState();
 
@@ -543,17 +625,22 @@ void FeedingPage::reloadFeeder()
         m_feederOnlineLabel->setStyleSheet(QStringLiteral("color: #b45309; font-weight: 600;"));
         m_stockLabel->setText(QStringLiteral("-- g"));
         m_capacityLabel->setText(QStringLiteral("容量 -- g"));
-        m_feederSourceLabel->setText(QStringLiteral("来源：--"));
         m_stockBar->setValue(0);
+        m_autoStateLabel->setText(QStringLiteral("自动补粮：--"));
+    } else if (!deviceState.hasFeeder) {
+        m_feederOnlineLabel->setText(QStringLiteral("● 当前主设备未提供模拟投喂器；请启动并连接 smartpet_feeding_simulator"));
+        m_feederOnlineLabel->setStyleSheet(QStringLiteral("color: #b45309; font-weight: 600;"));
+        m_stockLabel->setText(QStringLiteral("-- g"));
+        m_capacityLabel->setText(QStringLiteral("容量 -- g"));
+        m_stockBar->setValue(0);
+        m_autoStateLabel->setText(QStringLiteral("自动补粮：--"));
     } else {
-        m_feederOnlineLabel->setText(online ? QStringLiteral("● 模拟设备在线，可发送投喂/补充命令")
-                                            : QStringLiteral("● 模拟设备离线：显示最后已知的模拟余量快照，命令不可用"));
+        m_feederOnlineLabel->setText(online ? QStringLiteral("● 模拟投喂器 %1 在线，可发送投喂/加粮/自动补粮规则").arg(deviceId)
+                                            : QStringLiteral("● 模拟投喂器 %1 离线：显示最后已知的模拟余量快照，命令不可用").arg(deviceId));
         m_feederOnlineLabel->setStyleSheet(QStringLiteral("color: %1; font-weight: 600;")
                                                .arg(online ? QStringLiteral("#15803d") : QStringLiteral("#b45309")));
         m_stockLabel->setText(QStringLiteral("%1 g").arg(state.stockG, 0, 'f', 1));
         m_capacityLabel->setText(QStringLiteral("容量 %1 g").arg(state.capacityG, 0, 'f', 1));
-        m_feederSourceLabel->setText(QStringLiteral("来源：%1 · 更新 %2")
-                                         .arg(sourceDisplayName(state.source), toLocalDisplay(state.updatedAt)));
         if (state.capacityG > 0.0) {
             m_stockBar->setRange(0, 1000);
             m_stockBar->setValue(qBound(0, static_cast<int>(state.stockG / state.capacityG * 1000.0), 1000));
@@ -561,20 +648,53 @@ void FeedingPage::reloadFeeder()
             m_stockBar->setRange(0, 1000);
             m_stockBar->setValue(0);
         }
+        const bool autoEnabled = deviceState.feederAutoMode;
+        const double threshold = deviceState.feederAutoThresholdG;
+        const double add = deviceState.feederAutoAddG;
+        m_autoStateLabel->setText(autoEnabled
+                                      ? QStringLiteral("自动补粮：开启 · 余量低于 %1 g 时自动补入 %2 g")
+                                            .arg(threshold, 0, 'f', 1).arg(add, 0, 'f', 1)
+                                      : QStringLiteral("自动补粮：关闭"));
+        m_autoStateLabel->setStyleSheet(QStringLiteral("font-weight: 600; color: %1;")
+                                            .arg(autoEnabled ? QStringLiteral("#15803d") : QStringLiteral("#475569")));
+        if (!m_autoDirty) {
+            const QSignalBlocker b1(m_feederAutoCheck);
+            const QSignalBlocker b2(m_autoThresholdSpin);
+            const QSignalBlocker b3(m_autoAddSpin);
+            m_feederAutoCheck->setChecked(autoEnabled);
+            if (threshold > 0.0)
+                m_autoThresholdSpin->setValue(qBound(1.0, threshold, qMax(1.0, deviceState.feederCapacityG)));
+            if (add > 0.0)
+                m_autoAddSpin->setValue(qBound(1.0, add, qMax(1.0, deviceState.feederCapacityG)));
+            m_autoThresholdSpin->setMaximum(qMax(1.0, deviceState.feederCapacityG));
+            m_autoAddSpin->setMaximum(qMax(1.0, deviceState.feederCapacityG));
+        }
     }
     updateActionAvailability();
 }
 
 void FeedingPage::updateActionAvailability()
 {
-    const QString deviceId = m_deviceService->primaryDeviceId();
+    const QString deviceId = m_feedingService->feederDeviceId();
     const bool hasDevice = !deviceId.isEmpty() && m_deviceService->hasDevice(deviceId);
     const bool online = hasDevice && m_deviceService->isOnline(deviceId);
-    const DeviceService::DeviceState state = m_deviceService->state(deviceId);
+    const DeviceService::DeviceState state = hasDevice ? m_deviceService->state(deviceId)
+                                                       : DeviceService::DeviceState();
     const bool busy = m_feedingService->isBusy();
+    const bool feederReady = online && state.hasFeeder && !busy;
     const bool hasPet = m_feedPetCombo->currentData().toInt() > 0;
-    m_feedButton->setEnabled(online && state.hasFeeder && !busy && hasPet);
-    m_refillButton->setEnabled(online && state.hasFeeder && !busy);
+    m_feedButton->setEnabled(feederReady && hasPet);
+    // Manual add-food is independent of pet selection.
+    m_refillButton->setEnabled(feederReady);
+    m_feederAutoCheck->setEnabled(feederReady);
+    m_autoThresholdSpin->setEnabled(feederReady);
+    m_autoAddSpin->setEnabled(feederReady);
+    m_applyAutoButton->setEnabled(feederReady);
+    if (m_feedHint) {
+        m_feedHint->setText(hasPet
+                                ? QStringLiteral("点击后仅发送命令；模拟器校验并扣减余量，ACK 返回后才记为“完成”。")
+                                : QStringLiteral("暂无宠物：请先在“宠物档案”新增宠物；只模拟加粮可使用左侧“添加饲料”。"));
+    }
     m_addPlanButton->setEnabled(true);
 }
 
@@ -594,7 +714,18 @@ void FeedingPage::refillNow()
 {
     const SubmitOutcome outcome = m_feedingService->startRefill(m_refillSpin->value());
     if (!outcome.accepted) {
-        setFeedback(QStringLiteral("补充储粮未执行：%1 [%2]").arg(outcome.errorMessage, outcome.errorCode),
+        setFeedback(QStringLiteral("添加饲料未执行：%1 [%2]").arg(outcome.errorMessage, outcome.errorCode),
+                    QStringLiteral("#b91c1c"));
+        updateActionAvailability();
+    }
+}
+
+void FeedingPage::applyFeederAuto()
+{
+    const SubmitOutcome outcome = m_feedingService->setFeederAuto(
+        m_feederAutoCheck->isChecked(), m_autoThresholdSpin->value(), m_autoAddSpin->value());
+    if (!outcome.accepted) {
+        setFeedback(QStringLiteral("自动补粮规则未发送：%1 [%2]").arg(outcome.errorMessage, outcome.errorCode),
                     QStringLiteral("#b91c1c"));
         updateActionAvailability();
     }
@@ -614,8 +745,9 @@ void FeedingPage::saveLowThreshold()
 
 void FeedingPage::onFeedingPending(const QString &requestId, const QString &command, const QString &message)
 {
+    Q_UNUSED(requestId);
     Q_UNUSED(command);
-    setFeedback(QStringLiteral("%1（request_id=%2）").arg(message, requestId), QStringLiteral("#1d4ed8"));
+    setFeedback(message, QStringLiteral("#1d4ed8"));
 }
 
 void FeedingPage::onFeedingFinished(const CommandResult &result)
@@ -623,23 +755,38 @@ void FeedingPage::onFeedingFinished(const CommandResult &result)
     if (result.command == QStringLiteral("feed")) {
         if (result.success) {
             const double actual = result.result.value(QStringLiteral("dispensed_g")).toDouble();
-            setFeedback(QStringLiteral("模拟投喂完成：设备确认出粮 %1 g，模拟余量已由设备快照更新（request_id=%2）")
-                            .arg(actual, 0, 'f', 1).arg(result.requestId), QStringLiteral("#15803d"));
+            setFeedback(QStringLiteral("模拟投喂完成：设备确认出粮 %1 g，模拟余量已由设备快照更新")
+                            .arg(actual, 0, 'f', 1), QStringLiteral("#15803d"));
         } else {
             const QString statusText = result.status == QStringLiteral("timeout") ? QStringLiteral("应答超时，执行结果未知")
                                                                                    : commandStatusDisplayName(result.status);
-            setFeedback(QStringLiteral("模拟投喂未成功：%1 [%2] %3（request_id=%4）")
-                            .arg(statusText, result.errorCode, result.errorMessage, result.requestId), QStringLiteral("#b91c1c"));
+            setFeedback(QStringLiteral("模拟投喂未成功：%1 [%2] %3")
+                            .arg(statusText, result.errorCode, result.errorMessage), QStringLiteral("#b91c1c"));
         }
     } else if (result.command == QStringLiteral("refill")) {
         if (result.success) {
-            setFeedback(QStringLiteral("补充储粮成功：设备确认补充 %1 g，当前模拟余量 %2 g（request_id=%3）")
+            setFeedback(QStringLiteral("添加饲料成功：设备确认补充 %1 g，当前模拟余量 %2 g")
                             .arg(result.result.value(QStringLiteral("added_g")).toDouble(), 0, 'f', 1)
-                            .arg(result.result.value(QStringLiteral("remaining_g")).toDouble(), 0, 'f', 1)
-                            .arg(result.requestId), QStringLiteral("#15803d"));
+                            .arg(result.result.value(QStringLiteral("remaining_g")).toDouble(), 0, 'f', 1),
+                        QStringLiteral("#15803d"));
         } else {
-            setFeedback(QStringLiteral("补充储粮失败：%1 [%2] %3（request_id=%4）")
-                            .arg(commandStatusDisplayName(result.status), result.errorCode, result.errorMessage, result.requestId),
+            setFeedback(QStringLiteral("添加饲料失败：%1 [%2] %3")
+                            .arg(commandStatusDisplayName(result.status), result.errorCode, result.errorMessage),
+                        QStringLiteral("#b91c1c"));
+        }
+    } else if (result.command == QStringLiteral("set_feeder_auto")) {
+        if (result.success) {
+            m_autoDirty = false;
+            const bool enabled = result.result.value(QStringLiteral("auto_mode")).toBool();
+            const double threshold = result.result.value(QStringLiteral("threshold_g")).toDouble();
+            const double add = result.result.value(QStringLiteral("add_g")).toDouble();
+            setFeedback(QStringLiteral("自动补粮规则已生效：%1，阈值 %2 g，每次补粮 %3 g")
+                            .arg(enabled ? QStringLiteral("开启") : QStringLiteral("关闭"))
+                            .arg(threshold, 0, 'f', 1).arg(add, 0, 'f', 1),
+                        QStringLiteral("#15803d"));
+        } else {
+            setFeedback(QStringLiteral("自动补粮规则未生效：%1 [%2] %3")
+                            .arg(commandStatusDisplayName(result.status), result.errorCode, result.errorMessage),
                         QStringLiteral("#b91c1c"));
         }
     }

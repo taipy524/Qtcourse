@@ -5,6 +5,8 @@
 #include <QJsonDocument>
 #include <QJsonArray>
 
+#include <functional>
+
 namespace smartpet {
 
 static QString compactJson(const QJsonObject &object, int maxChars = 4000)
@@ -46,19 +48,84 @@ void DeviceService::loadPersistedDevices()
         state.hasFeeder = row.snapshot.hasFeeder;
         state.feederCapacityG = row.snapshot.feederCapacityG;
         state.feederStockG = row.snapshot.feederStockG;
+        state.feederAutoMode = row.snapshot.feederAutoMode;
+        state.feederAutoThresholdG = row.snapshot.feederAutoThresholdG;
+        state.feederAutoAddG = row.snapshot.feederAutoAddG;
         state.source = row.source;
         state.lastHeartbeatAt = row.lastHeartbeatAt;
         state.lastTelemetryAt = row.lastTelemetryAt;
         state.lastError = row.lastError;
         state.updatedAt = row.updatedAt;
+        if (isGpsTrackerRole(state.role)) {
+            state.hasFeeder = false;
+            state.feederCapacityG = 0.0;
+            state.feederStockG = 0.0;
+            state.feederAutoMode = false;
+            state.feederAutoThresholdG = 0.0;
+            state.feederAutoAddG = 0.0;
+        }
         m_states.insert(state.deviceId, state);
     }
-    if (!m_states.isEmpty()) {
-        m_primaryDeviceId = rows.first().deviceId;
+
+    // Environment primary selection excludes gps_tracker; prefer hardware environment roles.
+    QString preferredDeviceId;
+    const auto pickFirst = [&rows](const std::function<bool(const PersistedDeviceState &)> &predicate) {
+        for (const PersistedDeviceState &row : rows) {
+            if (predicate(row))
+                return row.deviceId;
+        }
+        return QString();
+    };
+    preferredDeviceId = pickFirst([](const PersistedDeviceState &row) {
+        return row.role == QStringLiteral("environment_hub") && row.source == QStringLiteral("hardware");
+    });
+    if (preferredDeviceId.isEmpty()) {
+        preferredDeviceId = pickFirst([](const PersistedDeviceState &row) {
+            return row.role == QStringLiteral("all_in_one") && row.source == QStringLiteral("hardware");
+        });
+    }
+    if (preferredDeviceId.isEmpty()) {
+        preferredDeviceId = pickFirst([](const PersistedDeviceState &row) {
+            return row.role == QStringLiteral("environment_hub");
+        });
+    }
+    if (preferredDeviceId.isEmpty()) {
+        preferredDeviceId = pickFirst([](const PersistedDeviceState &row) {
+            return row.role == QStringLiteral("all_in_one");
+        });
+    }
+    if (preferredDeviceId.isEmpty()) {
+        preferredDeviceId = pickFirst([](const PersistedDeviceState &row) {
+            return isEnvironmentRole(row.role) && row.source == QStringLiteral("hardware");
+        });
+    }
+    if (preferredDeviceId.isEmpty()) {
+        preferredDeviceId = pickFirst([](const PersistedDeviceState &row) {
+            return isEnvironmentRole(row.role);
+        });
+    }
+    if (m_primaryDeviceId != preferredDeviceId) {
+        m_primaryDeviceId = preferredDeviceId;
         emit primaryDeviceChanged(m_primaryDeviceId);
     }
     if (!rows.isEmpty())
         emit devicesChanged();
+}
+
+bool DeviceService::isGpsDevice(const QString &deviceId) const
+{
+    return m_states.contains(deviceId) && isGpsTrackerRole(m_states.value(deviceId).role);
+}
+
+QStringList DeviceService::gpsDeviceIds() const
+{
+    QStringList ids;
+    for (auto it = m_states.constBegin(); it != m_states.constEnd(); ++it) {
+        if (isGpsTrackerRole(it.value().role))
+            ids.append(it.key());
+    }
+    ids.sort();
+    return ids;
 }
 
 QString DeviceService::reverseFindDevice(const QHash<QString, quint64> &deviceToConn, quint64 connId)
@@ -98,6 +165,9 @@ void DeviceService::persistState(const QString &deviceId)
     row.snapshot.hasFeeder = s.hasFeeder;
     row.snapshot.feederCapacityG = s.feederCapacityG;
     row.snapshot.feederStockG = s.feederStockG;
+    row.snapshot.feederAutoMode = s.feederAutoMode;
+    row.snapshot.feederAutoThresholdG = s.feederAutoThresholdG;
+    row.snapshot.feederAutoAddG = s.feederAutoAddG;
     row.lastHeartbeatAt = s.lastHeartbeatAt;
     row.lastTelemetryAt = s.lastTelemetryAt;
     row.lastError = s.lastError;
@@ -253,6 +323,40 @@ void DeviceService::onMessageReceived(quint64 connId, const QString &peer, const
         return;
     }
 
+    if (msgType == QStringLiteral("gps")) {
+        if (!isGpsTrackerRole(m_states.value(deviceId).role)) {
+            const QString error = QStringLiteral("非 gps_tracker 设备发送 gps 消息，已忽略");
+            logSystem(QStringLiteral("protocol"), QStringLiteral("error"), error, deviceId);
+            emit gpsMessageRejected(deviceId, error, source);
+            return;
+        }
+        GpsData data;
+        QString error;
+        if (!validateGpsPayload(payload, &data, &error)) {
+            logSystem(QStringLiteral("gps"), QStringLiteral("error"),
+                      QStringLiteral("GPS 定位 payload 校验失败: %1").arg(error), deviceId);
+            emit gpsMessageRejected(deviceId, error, source);
+            return;
+        }
+        const QDateTime now = QDateTime::currentDateTimeUtc();
+        const QString receivedAt = toUtcIso(now);
+        DeviceState &s = m_states[deviceId];
+        s.lastGpsAt = receivedAt;
+        s.source = source;
+        s.updatedAt = receivedAt;
+        persistState(deviceId);
+        emit gpsMessageReceived(deviceId, data, source, receivedAt,
+                                root.value(QStringLiteral("timestamp")).toString());
+        emit deviceStateChanged(deviceId);
+        return;
+    }
+
+    if (isGpsTrackerRole(m_states.value(deviceId).role)) {
+        logSystem(QStringLiteral("protocol"), QStringLiteral("warn"),
+                  QStringLiteral("GPS 设备不支持 %1 消息，已忽略").arg(msgType), deviceId);
+        return;
+    }
+
     if (msgType == QStringLiteral("telemetry")) {
         TelemetryData data;
         QString error;
@@ -355,6 +459,18 @@ void DeviceService::handleHello(quint64 connId, const QJsonObject &root)
     s.hasFeeder = snapshot.hasFeeder;
     s.feederCapacityG = snapshot.feederCapacityG;
     s.feederStockG = snapshot.feederStockG;
+    s.feederAutoMode = snapshot.feederAutoMode;
+    s.feederAutoThresholdG = snapshot.feederAutoThresholdG;
+    s.feederAutoAddG = snapshot.feederAutoAddG;
+    if (isGpsTrackerRole(s.role)) {
+        // GPS hello carries a placeholder snapshot; never treat it as an environment/feeder device.
+        s.hasFeeder = false;
+        s.feederCapacityG = 0.0;
+        s.feederStockG = 0.0;
+        s.feederAutoMode = false;
+        s.feederAutoThresholdG = 0.0;
+        s.feederAutoAddG = 0.0;
+    }
     s.source = root.value(QStringLiteral("source")).toString();
     s.lastHeartbeatAt = nowIso;
     s.lastError.clear();
@@ -372,9 +488,15 @@ void DeviceService::handleHello(quint64 connId, const QJsonObject &root)
               QStringLiteral("设备握手成功：%1 (%2)，角色 %3，来源 %4")
                   .arg(s.deviceName, deviceId, s.role, s.source), deviceId);
 
-    if (m_primaryDeviceId.isEmpty()) {
-        m_primaryDeviceId = deviceId;
-        emit primaryDeviceChanged(deviceId);
+    const bool hasPrimary = !m_primaryDeviceId.isEmpty() && m_states.contains(m_primaryDeviceId);
+    const bool primaryIsEnvironment = hasPrimary && isEnvironmentRole(m_states.value(m_primaryDeviceId).role);
+    if (isEnvironmentRole(s.role)) {
+        const bool primaryIsHardware = hasPrimary && m_states.value(m_primaryDeviceId).source == QStringLiteral("hardware");
+        const bool promoteHardware = s.source == QStringLiteral("hardware") && hasPrimary && !primaryIsHardware;
+        if (!hasPrimary || !primaryIsEnvironment || promoteHardware) {
+            m_primaryDeviceId = deviceId;
+            emit primaryDeviceChanged(deviceId);
+        }
     }
     if (isNew)
         emit devicesChanged();
@@ -413,6 +535,11 @@ bool DeviceService::sendCommand(const QString &deviceId, const QString &requestI
         return false;
     }
     const DeviceState &s = m_states[deviceId];
+    if (isGpsTrackerRole(s.role)) {
+        if (error)
+            *error = QStringLiteral("GPS 设备不支持控制命令");
+        return false;
+    }
     if (!s.online || !s.transportConnected) {
         if (error)
             *error = QStringLiteral("设备离线，命令被拒绝");
@@ -453,6 +580,8 @@ bool DeviceService::applySnapshot(const QString &deviceId, const DeviceSnapshot 
     if (!m_states.contains(deviceId))
         return false;
     DeviceState &s = m_states[deviceId];
+    if (isGpsTrackerRole(s.role))
+        return false;
     s.mode = snapshot.mode;
     s.lightOn = snapshot.lightOn;
     s.motorOn = snapshot.motorOn;
@@ -460,6 +589,9 @@ bool DeviceService::applySnapshot(const QString &deviceId, const DeviceSnapshot 
     s.hasFeeder = snapshot.hasFeeder;
     s.feederCapacityG = snapshot.feederCapacityG;
     s.feederStockG = snapshot.feederStockG;
+    s.feederAutoMode = snapshot.feederAutoMode;
+    s.feederAutoThresholdG = snapshot.feederAutoThresholdG;
+    s.feederAutoAddG = snapshot.feederAutoAddG;
     if (isKnownSource(source))
         s.source = source;
     s.lastReason = reasonCode;

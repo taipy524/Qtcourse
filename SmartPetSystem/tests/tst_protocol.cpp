@@ -1,4 +1,5 @@
 #include <QtTest>
+#include <QJsonArray>
 
 #include "message_framer.h"
 #include "protocol.h"
@@ -15,8 +16,16 @@ private slots:
     void framerHandlesSplitAndCoalescedFrames();
     void framerRejectsOversizeWithoutNewline();
     void decodesValidDeviceTelemetry();
+    void decodesValidGpsMessage();
+    void validatesGpsHelloRole();
+    void legacyUptimeTimestampRemainsAccepted();
     void rejectsMalformedFrames_data();
     void rejectsMalformedFrames();
+    void rejectsInvalidGpsPayloads_data();
+    void rejectsInvalidGpsPayloads();
+    void validatesGpsBoundaryAndNonFinitePayloads();
+    void gpsUnsynchronizedTimeRules();
+    void gpsTimestampEnvelopeValidation();
     void validatesCommands_data();
     void validatesCommands();
     void validatesAckSemantics();
@@ -72,6 +81,121 @@ void ProtocolTest::decodesValidDeviceTelemetry()
     QCOMPARE(telemetry.temperatureC, 24.5);
     QCOMPARE(telemetry.humidityPct, 52.0);
     QCOMPARE(telemetry.lightLux, 220.0);
+}
+
+void ProtocolTest::decodesValidGpsMessage()
+{
+    QJsonObject payload;
+    payload.insert("valid", true);
+    payload.insert("status", "fixed");
+    payload.insert("latitude", 22.543096);
+    payload.insert("longitude", 114.057865);
+    const QJsonObject root = makeDeviceMessage("bearpi-gps-001", "gps", 1, hardwareSource(), payload,
+                                               QString(), "2026-12-27T12:35:19.500Z");
+    const DecodedMessage decoded = decodeObject(root, true);
+    QVERIFY2(decoded.ok, qPrintable(decoded.error));
+
+    GpsData gps;
+    QString error;
+    QVERIFY2(validateGpsPayload(decoded.payload, &gps, &error), qPrintable(error));
+    QCOMPARE(gps.valid, true);
+    QCOMPARE(gps.status, QStringLiteral("fixed"));
+    QCOMPARE(gps.latitude, 22.543096);
+    QCOMPARE(gps.longitude, 114.057865);
+    QVERIFY(!gps.hasAltitudeM);
+    QVERIFY(!gps.hasSatellites);
+
+    // GPS must not be parsed through the environmental telemetry validator.
+    TelemetryData telemetry;
+    QString telemetryError;
+    QVERIFY(!validateTelemetryPayload(decoded.payload, &telemetry, &telemetryError));
+
+    // (0,0) is a legal coordinate when the device explicitly reports fixed.
+    QJsonObject zero; 
+    zero.insert("valid", true);
+    zero.insert("status", "fixed");
+    zero.insert("latitude", 0.0);
+    zero.insert("longitude", 0.0);
+    const QJsonObject zeroRoot = makeDeviceMessage("bearpi-gps-001", "gps", 2, hardwareSource(), zero,
+                                                   QString(), "2026-12-27T12:35:20.000Z");
+    const DecodedMessage zeroDecoded = decodeObject(zeroRoot, true);
+    QVERIFY2(zeroDecoded.ok, qPrintable(zeroDecoded.error));
+    QVERIFY2(validateGpsPayload(zeroDecoded.payload, &gps, &error), qPrintable(error));
+    QCOMPARE(gps.valid, true);
+    QCOMPARE(gps.status, QStringLiteral("fixed"));
+    QCOMPARE(gps.latitude, 0.0);
+    QCOMPARE(gps.longitude, 0.0);
+
+    // Invalid fixes omit coordinates (or use JSON null) and keep state.
+    for (const QString &status : { QStringLiteral("searching"), QStringLiteral("no_fix"),
+                                   QStringLiteral("unavailable") }) {
+        QJsonObject noFix;
+        noFix.insert("valid", false);
+        noFix.insert("status", status);
+        noFix.insert("latitude", QJsonValue());
+        noFix.insert("longitude", QJsonValue());
+        const QJsonObject noFixRoot = makeDeviceMessage("bearpi-gps-001", "gps", 3, hardwareSource(), noFix,
+                                                        QString(), "2026-12-27T12:35:21.000Z");
+        const DecodedMessage noFixDecoded = decodeObject(noFixRoot, true);
+        QVERIFY2(noFixDecoded.ok, qPrintable(noFixDecoded.error));
+        QVERIFY2(validateGpsPayload(noFixDecoded.payload, &gps, &error), qPrintable(error));
+        QCOMPARE(gps.valid, false);
+        QCOMPARE(gps.status, status);
+        QVERIFY(!gps.hasAltitudeM);
+        QVERIFY(!gps.hasSatellites);
+    }
+
+    QJsonObject optional;
+    optional.insert("valid", true);
+    optional.insert("status", "fixed");
+    optional.insert("latitude", -33.868723);
+    optional.insert("longitude", -70.652057);
+    optional.insert("altitude_m", 12.5);
+    optional.insert("satellites", 8);
+    QVERIFY2(validateGpsPayload(optional, &gps, &error), qPrintable(error));
+    QVERIFY(gps.hasAltitudeM);
+    QCOMPARE(gps.altitudeM, 12.5);
+    QVERIFY(gps.hasSatellites);
+    QCOMPARE(gps.satellites, 8);
+}
+
+void ProtocolTest::validatesGpsHelloRole()
+{
+    DeviceSnapshot snapshot;
+    QJsonObject payload;
+    payload.insert("device_name", "SmartPet GPS BearPi");
+    payload.insert("role", "gps_tracker");
+    payload.insert("model", "BearPi-HM Nano 2 + E53-ST1 (L80-R)");
+    payload.insert("firmware_version", "0.1.0-gps");
+    payload.insert("heartbeat_interval_ms", 2000);
+    payload.insert("capabilities", QJsonArray{ "heartbeat", "gps" });
+    payload.insert("state", snapshot.toJson());
+
+    QString error;
+    QVERIFY2(validateHelloPayload(payload, &error), qPrintable(error));
+    const QJsonObject root = makeDeviceMessage("bearpi-gps-001", "hello", 1, hardwareSource(), payload,
+                                               QString(), "2026-12-27T12:35:19.500Z");
+    const DecodedMessage decoded = decodeObject(root, true);
+    QVERIFY2(decoded.ok, qPrintable(decoded.error));
+
+    QJsonObject unknownRole = payload;
+    unknownRole.insert("role", "gps_unknown");
+    QVERIFY(!validateHelloPayload(unknownRole, &error));
+    QVERIFY(!error.isEmpty());
+}
+
+void ProtocolTest::legacyUptimeTimestampRemainsAccepted()
+{
+    // Existing environment firmware has no RTC/NTP and still emits this legacy
+    // ISO-8601 form; protocol compatibility must keep accepting it.
+    QJsonObject telemetry;
+    telemetry.insert("temperature_c", 24.5);
+    telemetry.insert("humidity_pct", 52.0);
+    telemetry.insert("light_lux", 220.0);
+    const QJsonObject root = makeDeviceMessage("sim-hub-001", "telemetry", 3, simulationSource(), telemetry,
+                                               QString(), "1970-01-01T00:00:03.000Z");
+    const DecodedMessage decoded = decodeObject(root, true);
+    QVERIFY2(decoded.ok, qPrintable(decoded.error));
 }
 
 void ProtocolTest::rejectsMalformedFrames_data()
@@ -134,6 +258,302 @@ void ProtocolTest::rejectsMalformedFrames()
     QVERIFY(!decoded.ok);
     QCOMPARE(decoded.errorCode, expectedCode);
     QVERIFY(!decoded.error.isEmpty());
+}
+
+void ProtocolTest::rejectsInvalidGpsPayloads_data()
+{
+    QTest::addColumn<QJsonObject>("payload");
+    QTest::addColumn<QString>("expectedCode");
+
+    QJsonObject good;
+    good.insert("valid", true);
+    good.insert("status", "fixed");
+    good.insert("latitude", 22.5);
+    good.insert("longitude", 114.0);
+    const auto withValue = [&good](const QString &key, const QJsonValue &value) {
+        QJsonObject object = good;
+        object.insert(key, value);
+        return object;
+    };
+    const auto withoutKey = [&good](const QString &key) {
+        QJsonObject object = good;
+        object.remove(key);
+        return object;
+    };
+
+    QTest::newRow("missing valid") << withoutKey("valid") << QString("INVALID_PAYLOAD");
+    QTest::newRow("valid wrong type") << withValue("valid", "true") << QString("INVALID_PAYLOAD");
+    QTest::newRow("missing status") << withoutKey("status") << QString("INVALID_PAYLOAD");
+    QTest::newRow("unknown status") << withValue("status", "acquired") << QString("INVALID_PAYLOAD");
+    QTest::newRow("valid true searching") << withValue("status", "searching") << QString("INVALID_PAYLOAD");
+    QTest::newRow("valid false fixed") << QJsonObject{ { "valid", false }, { "status", "fixed" } }
+                                        << QString("INVALID_PAYLOAD");
+    QTest::newRow("valid false unknown") << QJsonObject{ { "valid", false }, { "status", "waiting" } }
+                                          << QString("INVALID_PAYLOAD");
+    QTest::newRow("missing latitude") << withoutKey("latitude") << QString("INVALID_PAYLOAD");
+    QTest::newRow("missing longitude") << withoutKey("longitude") << QString("INVALID_PAYLOAD");
+    QTest::newRow("latitude above 90") << withValue("latitude", 90.1) << QString("INVALID_PAYLOAD");
+    QTest::newRow("latitude below -90") << withValue("latitude", -90.1) << QString("INVALID_PAYLOAD");
+    QTest::newRow("longitude above 180") << withValue("longitude", 180.1) << QString("INVALID_PAYLOAD");
+    QTest::newRow("longitude below -180") << withValue("longitude", -180.1) << QString("INVALID_PAYLOAD");
+    QTest::newRow("latitude string") << withValue("latitude", "22.5") << QString("INVALID_PAYLOAD");
+    QTest::newRow("longitude null") << withValue("longitude", QJsonValue()) << QString("INVALID_PAYLOAD");
+    QTest::newRow("invalid with numeric latitude")
+        << QJsonObject{ { "valid", false }, { "status", "searching" }, { "latitude", 22.5 } }
+        << QString("INVALID_PAYLOAD");
+    QTest::newRow("invalid with numeric longitude")
+        << QJsonObject{ { "valid", false }, { "status", "no_fix" }, { "longitude", 114.0 } }
+        << QString("INVALID_PAYLOAD");
+    QTest::newRow("invalid with altitude")
+        << QJsonObject{ { "valid", false }, { "status", "searching" }, { "altitude_m", 12.5 } }
+        << QString("INVALID_PAYLOAD");
+    QTest::newRow("invalid with satellites")
+        << QJsonObject{ { "valid", false }, { "status", "unavailable" }, { "satellites", 0 } }
+        << QString("INVALID_PAYLOAD");
+    QTest::newRow("altitude string") << withValue("altitude_m", "12.5") << QString("INVALID_PAYLOAD");
+    QTest::newRow("satellites negative") << withValue("satellites", -1) << QString("INVALID_PAYLOAD");
+    QTest::newRow("satellites fraction") << withValue("satellites", 1.5) << QString("INVALID_PAYLOAD");
+    QTest::newRow("satellites string") << withValue("satellites", "8") << QString("INVALID_PAYLOAD");
+    QTest::newRow("satellites too large") << withValue("satellites", 1025) << QString("INVALID_PAYLOAD");
+}
+
+void ProtocolTest::rejectsInvalidGpsPayloads()
+{
+    QFETCH(QJsonObject, payload);
+    QFETCH(QString, expectedCode);
+    const QJsonObject root = makeDeviceMessage("bearpi-gps-001", "gps", 1, hardwareSource(), payload,
+                                               QString(), "2026-12-27T12:35:19.500Z");
+    const DecodedMessage decoded = decodeObject(root, true);
+    QVERIFY2(!decoded.ok, "invalid GPS payload was accepted");
+    QCOMPARE(decoded.errorCode, expectedCode);
+    QVERIFY(!decoded.error.isEmpty());
+}
+
+void ProtocolTest::validatesGpsBoundaryAndNonFinitePayloads()
+{
+    GpsData gps;
+    QString error;
+    const auto expectValid = [&gps, &error](double latitude, double longitude) {
+        QJsonObject payload;
+        payload.insert("valid", true);
+        payload.insert("status", "fixed");
+        payload.insert("latitude", latitude);
+        payload.insert("longitude", longitude);
+        const QJsonObject root = makeDeviceMessage("bearpi-gps-001", "gps", 1, hardwareSource(), payload,
+                                                   QString(), "2026-12-27T12:35:19.500Z");
+        const DecodedMessage decoded = decodeObject(root, true);
+        QVERIFY2(decoded.ok, qPrintable(decoded.error));
+        QVERIFY2(validateGpsPayload(decoded.payload, &gps, &error), qPrintable(error));
+        QCOMPARE(gps.valid, true);
+        QCOMPARE(gps.status, QStringLiteral("fixed"));
+        QCOMPARE(gps.latitude, latitude);
+        QCOMPARE(gps.longitude, longitude);
+    };
+    expectValid(0.0, 0.0);
+    expectValid(90.0, 180.0);
+    expectValid(-90.0, -180.0);
+    expectValid(90.0, -180.0);
+    expectValid(-90.0, 180.0);
+    expectValid(89.999999, 179.999999);
+    expectValid(-89.999999, -179.999999);
+
+    // Non-finite values cannot be represented as valid JSON numbers, but direct API callers
+    // must still be rejected safely by both validateGpsPayload and decodeObject.
+    const QVector<double> nonFinite = { qQNaN(), qInf(), -qInf() };
+    for (double badValue : nonFinite) {
+        QJsonObject payload;
+        payload.insert("valid", true);
+        payload.insert("status", "fixed");
+        payload.insert("latitude", badValue);
+        payload.insert("longitude", 114.0);
+        error.clear();
+        QVERIFY(!validateGpsPayload(payload, &gps, &error));
+        QVERIFY(!error.isEmpty());
+        const QJsonObject root = makeDeviceMessage("bearpi-gps-001", "gps", 2, hardwareSource(), payload,
+                                                   QString(), "2026-12-27T12:35:20.000Z");
+        const DecodedMessage decoded = decodeObject(root, true);
+        QVERIFY(!decoded.ok);
+        QCOMPARE(decoded.errorCode, QStringLiteral("INVALID_PAYLOAD"));
+
+        payload.insert("latitude", 22.5);
+        payload.insert("longitude", badValue);
+        error.clear();
+        QVERIFY(!validateGpsPayload(payload, &gps, &error));
+        QVERIFY(!error.isEmpty());
+    }
+
+    // Raw JSON with non-standard NaN/Infinity tokens must be rejected without crash.
+    const QList<QByteArray> rawBadNumbers = {
+        QByteArrayLiteral("NaN"), QByteArrayLiteral("Infinity"), QByteArrayLiteral("-Infinity")
+    };
+    for (const QByteArray &token : rawBadNumbers) {
+        const QByteArray frame = QByteArrayLiteral(
+            "{\"protocol\":\"smartpet/1.0\",\"device_id\":\"bearpi-gps-001\",\"msg_type\":\"gps\","
+            "\"seq\":3,\"timestamp\":\"2026-12-27T12:35:21.000Z\",\"source\":\"hardware\","
+            "\"payload\":{\"valid\":true,\"status\":\"fixed\",\"latitude\":")
+            + token
+            + QByteArrayLiteral(",\"longitude\":114.0}}");
+        const DecodedMessage decoded = decodeFrame(frame, true);
+        QVERIFY(!decoded.ok);
+        QVERIFY2(decoded.errorCode == QStringLiteral("INVALID_JSON")
+                     || decoded.errorCode == QStringLiteral("INVALID_PAYLOAD"),
+                 qPrintable(decoded.errorCode));
+    }
+}
+
+void ProtocolTest::gpsUnsynchronizedTimeRules()
+{
+    DeviceSnapshot snapshot;
+    QJsonObject gpsHelloPayload;
+    gpsHelloPayload.insert("device_name", "SmartPet GPS BearPi");
+    gpsHelloPayload.insert("role", "gps_tracker");
+    gpsHelloPayload.insert("model", "BearPi-HM Nano 2 + E53-ST1 (L80-R)");
+    gpsHelloPayload.insert("firmware_version", "0.1.0-gps");
+    gpsHelloPayload.insert("heartbeat_interval_ms", 2000);
+    gpsHelloPayload.insert("capabilities", QJsonArray{ "heartbeat", "gps" });
+    gpsHelloPayload.insert("state", snapshot.toJson());
+
+    auto unsyncedRoot = [](const QString &msgType, const QJsonObject &payload, qint64 seq = 1) {
+        QJsonObject root;
+        root.insert("protocol", protocolVersion());
+        root.insert("device_id", "bearpi-gps-001");
+        root.insert("msg_type", msgType);
+        root.insert("seq", seq);
+        root.insert("timestamp", QJsonValue());
+        root.insert("time_synced", false);
+        root.insert("source", hardwareSource());
+        root.insert("payload", payload);
+        return root;
+    };
+
+    // Initial GPS hello may announce no UTC yet.
+    DecodedMessage decoded = decodeObject(unsyncedRoot("hello", gpsHelloPayload), true);
+    QVERIFY2(decoded.ok, qPrintable(decoded.error));
+    QCOMPARE(decoded.timeSynced, false);
+    QCOMPARE(decoded.payload.value("role").toString(), QStringLiteral("gps_tracker"));
+
+    // Environment devices keep the original rule: null/unsynced timestamp is rejected.
+    QJsonObject envHelloPayload = gpsHelloPayload;
+    envHelloPayload.insert("role", "environment_hub");
+    decoded = decodeObject(unsyncedRoot("hello", envHelloPayload), true);
+    QVERIFY(!decoded.ok);
+    QCOMPARE(decoded.errorCode, QStringLiteral("INVALID_FIELD"));
+
+    // A heartbeat/gps with null timestamp requires an already registered gps_tracker session.
+    QJsonObject heartbeatPayload;
+    heartbeatPayload.insert("uptime_ms", 123);
+    decoded = decodeObject(unsyncedRoot("heartbeat", heartbeatPayload, 2), true);
+    QVERIFY(!decoded.ok);
+    QCOMPARE(decoded.errorCode, QStringLiteral("INVALID_FIELD"));
+    decoded = decodeObject(unsyncedRoot("heartbeat", heartbeatPayload, 2), true, true);
+    QVERIFY2(decoded.ok, qPrintable(decoded.error));
+    QCOMPARE(decoded.timeSynced, false);
+
+    QJsonObject searchingPayload;
+    searchingPayload.insert("valid", false);
+    searchingPayload.insert("status", "searching");
+    decoded = decodeObject(unsyncedRoot("gps", searchingPayload, 3), true);
+    QVERIFY(!decoded.ok);
+    QCOMPARE(decoded.errorCode, QStringLiteral("INVALID_FIELD"));
+    decoded = decodeObject(unsyncedRoot("gps", searchingPayload, 3), true, true);
+    QVERIFY2(decoded.ok, qPrintable(decoded.error));
+    QCOMPARE(decoded.timeSynced, false);
+    const QByteArray searchingFrame = QJsonDocument(unsyncedRoot("gps", searchingPayload, 3)).toJson(QJsonDocument::Compact);
+    decoded = decodeFrame(searchingFrame, true, true);
+    QVERIFY2(decoded.ok, qPrintable(decoded.error));
+    decoded = decodeFrame(searchingFrame, true, false);
+    QVERIFY(!decoded.ok);
+
+    // No valid coordinates may be sent before UTC sync.
+    QJsonObject fixedPayload;
+    fixedPayload.insert("valid", true);
+    fixedPayload.insert("status", "fixed");
+    fixedPayload.insert("latitude", 22.5);
+    fixedPayload.insert("longitude", 114.0);
+    decoded = decodeObject(unsyncedRoot("gps", fixedPayload, 4), true, true);
+    QVERIFY(!decoded.ok);
+    QCOMPARE(decoded.errorCode, QStringLiteral("INVALID_PAYLOAD"));
+
+    // Only hello/heartbeat/gps may use the unsynchronized envelope; time_synced must be explicit false.
+    decoded = decodeObject(unsyncedRoot("event", QJsonObject{{"event", "x"}}, 5), true, true);
+    QVERIFY(!decoded.ok);
+    QCOMPARE(decoded.errorCode, QStringLiteral("INVALID_FIELD"));
+
+    QJsonObject missingMarker = unsyncedRoot("hello", gpsHelloPayload);
+    missingMarker.remove("time_synced");
+    decoded = decodeObject(missingMarker, true);
+    QVERIFY(!decoded.ok);
+    QCOMPARE(decoded.errorCode, QStringLiteral("INVALID_FIELD"));
+
+    QJsonObject trueMarker = unsyncedRoot("hello", gpsHelloPayload);
+    trueMarker.insert("time_synced", true);
+    decoded = decodeObject(trueMarker, true);
+    QVERIFY(!decoded.ok);
+    QCOMPARE(decoded.errorCode, QStringLiteral("INVALID_FIELD"));
+
+    QJsonObject wrongTypeMarker = unsyncedRoot("hello", gpsHelloPayload);
+    wrongTypeMarker.insert("time_synced", "false");
+    decoded = decodeObject(wrongTypeMarker, true);
+    QVERIFY(!decoded.ok);
+    QCOMPARE(decoded.errorCode, QStringLiteral("INVALID_FIELD"));
+
+    // Real timestamp paired with time_synced=false is contradictory and rejected.
+    QJsonObject contradiction;
+    contradiction.insert("protocol", protocolVersion());
+    contradiction.insert("device_id", "bearpi-gps-001");
+    contradiction.insert("msg_type", "gps");
+    contradiction.insert("seq", 6);
+    contradiction.insert("timestamp", "2026-12-27T12:35:19.500Z");
+    contradiction.insert("time_synced", false);
+    contradiction.insert("source", hardwareSource());
+    contradiction.insert("payload", fixedPayload);
+    decoded = decodeObject(contradiction, true, true);
+    QVERIFY(!decoded.ok);
+    QCOMPARE(decoded.errorCode, QStringLiteral("INVALID_FIELD"));
+
+    // Once RMC A UTC is available, GPS messages use a real timestamp (+ optional time_synced=true).
+    QJsonObject synced;
+    synced.insert("protocol", protocolVersion());
+    synced.insert("device_id", "bearpi-gps-001");
+    synced.insert("msg_type", "gps");
+    synced.insert("seq", 7);
+    synced.insert("timestamp", "2026-12-27T12:35:19.500Z");
+    synced.insert("time_synced", true);
+    synced.insert("source", hardwareSource());
+    synced.insert("payload", fixedPayload);
+    decoded = decodeObject(synced, true, true);
+    QVERIFY2(decoded.ok, qPrintable(decoded.error));
+    QCOMPARE(decoded.timeSynced, true);
+
+    // Legacy environment messages without time_synced keep original validation (existing tests cover
+    // valid ISO timestamps); null timestamp remains rejected for environment heartbeat sessions.
+    QJsonObject envHeartbeat = unsyncedRoot("heartbeat", QJsonObject{{"uptime_ms", 1}}, 2);
+    envHeartbeat.insert("device_id", "bearpi-hm-nano2-001");
+    decoded = decodeObject(envHeartbeat, true, false);
+    QVERIFY(!decoded.ok);
+    QCOMPARE(decoded.errorCode, QStringLiteral("INVALID_FIELD"));
+}
+
+void ProtocolTest::gpsTimestampEnvelopeValidation()
+{
+    QJsonObject payload;
+    payload.insert("valid", false);
+    payload.insert("status", "searching");
+    const QJsonObject good = makeDeviceMessage("bearpi-gps-001", "gps", 1, hardwareSource(), payload,
+                                               QString(), "2026-12-27T12:35:19.500Z");
+    QVERIFY(decodeObject(good, true).ok);
+
+    QJsonObject missing = good;
+    missing.remove("timestamp");
+    QCOMPARE(decodeObject(missing, true).errorCode, QString("INVALID_FIELD"));
+
+    QJsonObject noTimezone = good;
+    noTimezone.insert("timestamp", "2026-12-27T12:35:19.500");
+    QCOMPARE(decodeObject(noTimezone, true).errorCode, QString("INVALID_FIELD"));
+
+    QJsonObject numericTimestamp = good;
+    numericTimestamp.insert("timestamp", 1798374919);
+    QCOMPARE(decodeObject(numericTimestamp, true).errorCode, QString("INVALID_FIELD"));
 }
 
 void ProtocolTest::validatesCommands_data()

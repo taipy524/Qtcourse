@@ -30,9 +30,13 @@ public:
         bool hasFeeder = false;
         double feederCapacityG = 0.0;
         double feederStockG = 0.0;
+        bool feederAutoMode = false;
+        double feederAutoThresholdG = 0.0;
+        double feederAutoAddG = 0.0;
         QString source = QStringLiteral("simulation");
         QString lastHeartbeatAt;
         QString lastTelemetryAt;
+        QString lastGpsAt;
         QString lastError;
         QString lastReason;
         QString updatedAt;
@@ -49,6 +53,8 @@ public:
     QString primaryDeviceId() const { return m_primaryDeviceId; }
     QStringList deviceIds() const { return m_states.keys(); }
     bool hasDevice(const QString &deviceId) const { return m_states.contains(deviceId); }
+    bool isGpsDevice(const QString &deviceId) const;
+    QStringList gpsDeviceIds() const;
     DeviceState state(const QString &deviceId) const { return m_states.value(deviceId); }
     DeviceState primaryState() const { return state(m_primaryDeviceId); }
     bool isOnline(const QString &deviceId) const;
@@ -83,6 +89,9 @@ signals:
     void telemetryAccepted(const QString &deviceId, const smartpet::TelemetryData &data,
                            const QString &deviceTimestamp, const QString &source, const QString &receivedAt);
     void telemetryRejected(const QString &deviceId, const QString &error, const QString &source);
+    void gpsMessageReceived(const QString &deviceId, const smartpet::GpsData &data, const QString &source,
+                            const QString &receivedAt, const QString &rawTimestamp);
+    void gpsMessageRejected(const QString &deviceId, const QString &error, const QString &source);
     void sensorAnomalyReported(const QString &deviceId, bool active, const QString &message, const QString &source);
     void ackReceived(const QString &deviceId, const QString &requestId, const QJsonObject &payload, const QString &source);
     void stateChangedByDevice(const QString &deviceId, const QString &reasonCode, const QStringList &changed, const QString &source);

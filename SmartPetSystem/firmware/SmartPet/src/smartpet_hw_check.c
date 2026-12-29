@@ -1,65 +1,31 @@
 /*
- * SmartPet stage 2 section 3 regression task.
- * Uses the device service layer only; log format kept compatible with the
- * section 2 hardware verification firmware for direct regression comparison.
+ * SmartPet stage 2 section 5 task entry.
+ * Sensor sampling, auto/manual policy, button handling and actuator control
+ * are delegated to the business service layer; Wi-Fi/TCP/JSON runs in the
+ * network service task.
  */
 
 #include <stdio.h>
 #include <unistd.h>
 
+#include "business_service.h"
 #include "cmsis_os2.h"
 #include "device_service.h"
+#include "network_service.h"
 #include "ohos_init.h"
 
 #define SP_SENSOR_STACK_SIZE   (1024 * 10)
 #define SP_SENSOR_PRIO         24
 #define SP_BUTTON_STACK_SIZE   (1024 * 4)
 #define SP_BUTTON_PRIO         25
+#define SP_NETWORK_STACK_SIZE  (1024 * 10)
+#define SP_NETWORK_PRIO        23
 #define SP_SENSOR_PERIOD_US    1000000
 #define SP_BUTTON_POLL_US      10000
 #define SP_LIGHT_PULSE_US      500000
 #define SP_MOTOR_PULSE_US      300000
 
-static void PrintSensorSample(unsigned long seq, float temperature, float humidity, float lux)
-{
-    float tMag;
-    float rhMag;
-    float luxMag;
-    int tSign;
-    int tInt;
-    int tFrac;
-    int rhInt;
-    int rhFrac;
-    int luxInt;
-    int luxFrac;
-
-    tSign = (temperature < 0.0f) ? -1 : 1;
-    tMag = (temperature < 0.0f) ? -temperature : temperature;
-    tInt = (int)tMag;
-    tFrac = (int)((tMag - (float)tInt) * 100.0f + 0.5f);
-    if (tFrac >= 100) {
-        tInt += 1;
-        tFrac -= 100;
-    }
-
-    rhInt = (int)humidity;
-    rhFrac = (int)((humidity - (float)rhInt) * 100.0f + 0.5f);
-    if (rhFrac >= 100) {
-        rhInt += 1;
-        rhFrac -= 100;
-    }
-
-    luxInt = (int)lux;
-    luxFrac = (int)((lux - (float)luxInt) * 10.0f + 0.5f);
-    if (luxFrac >= 10) {
-        luxInt += 1;
-        luxFrac -= 10;
-    }
-
-    printf("[SENSOR][seq=%lu] VALID T=%s%d.%d%dC RH=%d.%d%d%%RH Lux=%d.%dx\r\n",
-           seq, (tSign < 0) ? "-" : "", tInt, tFrac / 10, tFrac % 10,
-           rhInt, rhFrac / 10, rhFrac % 10, luxInt, luxFrac);
-}
+static volatile int g_businessReady = 0;
 
 static void ActuatorSelfTest(void)
 {
@@ -88,48 +54,30 @@ static void ActuatorSelfTest(void)
     printf("[MOTOR] SET OFF status=%s readback=%s\r\n", sp_hw_status_name(status),
            state->motorOn ? "ON" : "OFF");
 
-    printf("[ACTUATOR] self-test done, both outputs forced OFF\r\n");
+    printf("[ACTUATOR] self-test done, requested outputs OFF\r\n");
 }
 
 static void SensorTask(void)
 {
     SpHwStatus initStatus;
-    SpHwStatus readStatus;
-    SpEnvironmentSample sample;
-    const SpDeviceState *state;
-
-    initStatus = sp_device_init();
-    if (initStatus != SP_HW_OK) {
-        printf("[SENSOR] hardware init failed: %s\r\n", sp_hw_status_name(initStatus));
-    } else {
-        printf("[SENSOR] hardware init OK (I2C1, GPIO9 light, GPIO11 motor)\r\n");
-    }
-
-    ActuatorSelfTest();
 
     for (;;) {
         initStatus = sp_device_init();
-        if (initStatus != SP_HW_OK) {
-            printf("[SENSOR] hardware init retry: %s\r\n", sp_hw_status_name(initStatus));
-            usleep(SP_SENSOR_PERIOD_US);
-            continue;
+        if (initStatus == SP_HW_OK) {
+            break;
         }
+        printf("[SENSOR] hardware init failed, retry: %s\r\n", sp_hw_status_name(initStatus));
+        usleep(SP_SENSOR_PERIOD_US);
+    }
+    printf("[SENSOR] hardware init OK (I2C1, SHT30, BH1750, GPIO9 light, GPIO11 motor)\r\n");
 
-        readStatus = sp_device_read_sample(&sample);
-        state = sp_device_state();
-        if (readStatus == SP_HW_OK && state->sampleValid) {
-            PrintSensorSample((unsigned long)state->sampleSeq, sample.temperatureC,
-                              sample.humidityPct, sample.lightLux);
-        } else {
-            printf("[SENSOR][seq=%lu] INVALID", (unsigned long)state->sampleSeq);
-            if (state->sht30Status != SP_HW_OK) {
-                printf(" SHT30=%s", sp_hw_status_name(state->sht30Status));
-            }
-            if (state->bh1750Status != SP_HW_OK) {
-                printf(" BH1750=%s", sp_hw_status_name(state->bh1750Status));
-            }
-            printf("\r\n");
-        }
+    ActuatorSelfTest();
+    sp_business_service_sync_outputs();
+    sp_business_service_mark_ready();
+    g_businessReady = 1;
+
+    for (;;) {
+        sp_business_service_sample();
         usleep(SP_SENSOR_PERIOD_US);
     }
 }
@@ -138,26 +86,25 @@ static void ButtonTask(void)
 {
     SpHwStatus status;
     SpButtonEvent event;
-    unsigned long seq = 0;
 
     for (;;) {
         status = sp_device_init();
         if (status == SP_HW_OK) {
             break;
         }
-        printf("[BUTTON] init failed: %s\r\n", sp_hw_status_name(status));
+        printf("[BUTTON] init failed, retry: %s\r\n", sp_hw_status_name(status));
         usleep(SP_SENSOR_PERIOD_US);
     }
     printf("[BUTTON] init OK (GPIO3, active low, pull-up, debounce 3x10ms)\r\n");
 
+    while (!g_businessReady) {
+        usleep(SP_BUTTON_POLL_US);
+    }
+
     for (;;) {
         event = sp_device_button_poll();
-        if (event == SP_BUTTON_SHORT) {
-            seq++;
-            printf("[BUTTON][seq=%lu] SHORT_PRESS detected (held < 1500ms)\r\n", seq);
-        } else if (event == SP_BUTTON_LONG) {
-            seq++;
-            printf("[BUTTON][seq=%lu] LONG_PRESS detected (held >= 1500ms)\r\n", seq);
+        if (event != SP_BUTTON_NONE) {
+            sp_business_service_key(event);
         }
         usleep(SP_BUTTON_POLL_US);
     }
@@ -166,6 +113,22 @@ static void ButtonTask(void)
 static void SmartPetHwCheckEntry(void)
 {
     osThreadAttr_t attr;
+    SpHwStatus initStatus;
+
+    initStatus = sp_device_init_guard_init();
+    if (initStatus != SP_HW_OK) {
+        printf("[SMARTPET] init guard failed: %s\r\n", sp_hw_status_name(initStatus));
+        return;
+    }
+
+    initStatus = sp_business_service_init();
+    if (initStatus != SP_HW_OK) {
+        printf("[SMARTPET] business service init failed: %s\r\n", sp_hw_status_name(initStatus));
+        return;
+    }
+
+    printf("[BUSINESS] defaults mode=AUTO light_on_below=150lx light_off_at=300lx "
+           "temp_trigger_above=30C recover_le=29C hum_trigger_above=70%%RH recover_le=65%%RH\r\n");
 
     attr.name = "SpSensorTask";
     attr.attr_bits = 0U;
@@ -185,7 +148,15 @@ static void SmartPetHwCheckEntry(void)
     if (osThreadNew((osThreadFunc_t)ButtonTask, NULL, &attr) == NULL) {
         printf("[SMARTPET] failed to create button task\r\n");
     }
-    printf("[SMARTPET] stage2 section3 device service started\r\n");
+
+    attr.name = "SpNetworkTask";
+    attr.stack_size = SP_NETWORK_STACK_SIZE;
+    attr.priority = SP_NETWORK_PRIO;
+    if (osThreadNew((osThreadFunc_t)sp_network_service_task, NULL, &attr) == NULL) {
+        printf("[SMARTPET] failed to create network task\r\n");
+        return;
+    }
+    printf("[SMARTPET] stage2 section5 Wi-Fi/TCP/JSON network started\r\n");
 }
 
 APP_FEATURE_INIT(SmartPetHwCheckEntry);

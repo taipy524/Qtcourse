@@ -83,7 +83,16 @@ QVector<PersistedDeviceState> DeviceRepository::loadDeviceStates(QString *error)
             state.snapshot.thresholds = thresholds;
         state.snapshot.feederCapacityG = query.value(9).toDouble();
         state.snapshot.feederStockG = query.value(10).toDouble();
-        state.snapshot.hasFeeder = state.snapshot.feederCapacityG > 0.0 || state.role != QStringLiteral("environment_hub");
+        // GPS devices never own a feeder; preserve legacy behavior for old environment/feeder roles.
+        const bool gpsDevice = isGpsTrackerRole(state.role);
+        state.snapshot.hasFeeder = !gpsDevice
+            && (state.snapshot.feederCapacityG > 0.0
+                || state.role == QStringLiteral("all_in_one")
+                || state.role == QStringLiteral("feeder"));
+        if (gpsDevice) {
+            state.snapshot.feederCapacityG = 0.0;
+            state.snapshot.feederStockG = 0.0;
+        }
         state.lastHeartbeatAt = query.value(11).toString();
         state.lastTelemetryAt = query.value(12).toString();
         state.lastError = query.value(13).toString();

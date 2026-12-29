@@ -20,10 +20,18 @@ SpHwStatus sp_motor_init(void)
     if (g_ready) {
         return SP_HW_OK;
     }
-    IoTGpioInit(SP_MOTOR_GPIO);
-    IoTGpioSetFunc(SP_MOTOR_GPIO, IOT_GPIO_FUNC_GPIO_11_GPIO);
-    IoTGpioSetDir(SP_MOTOR_GPIO, IOT_GPIO_DIR_OUT);
-    IoTGpioSetOutputVal(SP_MOTOR_GPIO, IOT_GPIO_VALUE0);
+    if (IoTGpioInit(SP_MOTOR_GPIO) != IOT_SUCCESS) {
+        return SP_HW_ERR_GPIO;
+    }
+    if (IoTGpioSetFunc(SP_MOTOR_GPIO, IOT_GPIO_FUNC_GPIO_11_GPIO) != IOT_SUCCESS) {
+        return SP_HW_ERR_GPIO;
+    }
+    if (IoTGpioSetDir(SP_MOTOR_GPIO, IOT_GPIO_DIR_OUT) != IOT_SUCCESS) {
+        return SP_HW_ERR_GPIO;
+    }
+    if (IoTGpioSetOutputVal(SP_MOTOR_GPIO, IOT_GPIO_VALUE0) != IOT_SUCCESS) {
+        return SP_HW_ERR_GPIO;
+    }
     g_ready = 1;
     return SP_HW_OK;
 }

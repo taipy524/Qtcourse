@@ -1,115 +1,53 @@
-# 阶段二第三小节审核报告：正式硬件驱动与设备抽象层
+# 阶段二第三小节审核报告：正式硬件驱动与设备抽象层（审核修复）
 
 ## 本节目标
 
-在保留第二小节已验证代码基线的前提下，把验证代码整理为硬件适配层、驱动层、设备服务层和回归任务，并重新构建；SHT30、BH1750、补光灯、电机、短按/长按、串口异常处理需重新做实物回归，不能只以编译通过作为完成标准。
+保留第二小节基线，修复第三小节审核问题：GPIO 初始化返回值、设备初始化线程安全、各驱动初始化失败处理、报告精简和 Lab2 恢复说明；不进入第四小节。
 
 ## 实际完成情况
 
-1. **基线保留**：第二小节通过时的源码快照已保存到 `docs/reports/evidence/section2_verified_baseline/`（含 `MANIFEST.md` 和各文件 SHA256），未改动基线文件。
-2. **长按事件确认**：
-   - 第二小节归档日志中两次 `LONG` 之间相隔约 10 个传感器样本（约 10 秒），是两次独立长按；
-   - 第三小节回归日志（`20261223_220008`）中 `seq=1 SHORT`、`seq=2 LONG`、`seq=3 LONG`，其中两次 `LONG` 相隔约 26 个传感器样本（约 26 秒）；用户确认实际操作为短按 1 次、长按 2 次，各次只上报一次，不是一次按压重复触发；
-   - 正式按键驱动保留 `g_long_fired` 保护并改用 `osKernelGetTickCount()/osKernelGetTickFreq()` 计算真实按住时长。
-3. **分层重构**：
-   - 硬件适配层：`drivers/i2c_bus.c`（I2C1 统一初始化与读写封装，避免重复初始化）；
-   - 驱动层：`sht30_driver.c`、`bh1750_driver.c`、`light_driver.c`、`motor_driver.c`、`button_driver.c`、`status_names.c`；
-   - 设备服务层：`services/device_service.c`（统一设备状态、采样有效性、执行器控制和按键轮询）；
-   - 回归任务：`src/smartpet_hw_check.c` 只调用设备服务接口，不再直接操作 GPIO/I2C，串口日志格式与第二小节保持一致。
-4. **构建过程问题及处理**：
-   - 初次编译缺少 `NULL` 所需 `<stddef.h>`，已补充头文件；
-   - 重命名源文件后旧静态库成员残留导致重复定义，清理 `libsmartpet_hw_check.a` 和旧 `.o` 后重建成功。
-5. **最终构建**：
-
-```text
-hb build --product-name bearpi_hm_nano_2
-BUILD_EXIT=0
-bearpi_hm_nano_2 build success
-Cost Time: 0:00:55
-```
-
-6. **回归固件**：
-
-```text
-本地: E:\yuwans QT\SmartPetSystem\build\firmware\smartpet_section3_all.fwpkg
-大小: 1,494,892 字节
-SHA256: 623FBB1C3CDB33B99CBAB0C02E0931C777357A4C9F804D5B2181323EF3ADA1CD
-内容自检: [LAB2]=0 [LAST]=0 [SMARTPET]=3 [SENSOR]=5；包含 "stage2 section3 device service started"
-构建日志: build/sec3_build3.log
-```
-
-7. 已同步到 SDK：`app/SmartPet/` 18 个文件；`app/BUILD.gn` 仍只激活 SmartPet，Lab2 行保持注释。
-8. **实物回归结果**（用户烧录第三小节固件并操作）：
-   - 启动日志出现 `[SMARTPET] stage2 section3 device service started`；
-   - 补光灯/电机启动自检日志 `status=OK readback` 正确，用户确认刚启动时实物有动作；按键阶段无执行器动作是本节设计（按键只识别上报，控制绑定在第四小节）；
-   - 全日志 `VALID=164`、`INVALID=0`、`SHT30_COMM=0`、`BH1750_COMM=0`、`Output illegal string=0`、`[LAB2]=0`；
-   - 按键：`seq=1 SHORT`，`seq=2/3 LONG`，用户确认操作是短按 1 次 + 长按 2 次，每次只上报一次。
-9. **回归证据（仅使用本条日志归档）**：
-
-```text
-docs/reports/evidence/stage2_section3_serial_20261223_220008.rtf
-大小: 23,570 字节
-SHA256: 0735433489F208D9E04119FF80D1838BCFE9E9E437F8EF388CB67364B0B1129C
-```
-
-### 烧录与恢复说明
-
-- 回归固件：`E:\yuwans QT\SmartPetSystem\build\firmware\smartpet_section3_all.fwpkg`（BurnTool、COM6、115200）。
-- 第二小节固件保留在 `build/firmware/smartpet_hw_check_all.fwpkg`。
-- 恢复 Lab2 使用 `E:\E盘桌面\嵌入式材料\实验二\Lab2_ws63-liteos-app_all.fwpkg`。
+1. **GPIO 初始化检查**：`i2c_bus.c`、`light_driver.c`、`motor_driver.c`、`button_driver.c` 中所有 `IoTGpioInit/SetFunc/SetDir/SetPull/SetOutputVal` 调用均检查 `IOT_SUCCESS`；失败返回 `SP_HW_ERR_GPIO`，不置 `g_ready=1`。
+2. **初始化线程安全**：已核对 SDK 配置 `LOSCFG_BASE_IPC_MUX=y`，CMSIS-RTOS2 提供 `osMutexNew/osMutexAcquire/osMutexRelease`（LiteOS 实现为 `LOS_MuxCreate/LOS_MuxPend/LOS_MuxPost`）。启动任务前创建 `g_initMutex`；`sp_device_init()` 全程持锁，互斥量创建/获取/释放失败返回 `SP_HW_ERR_INIT_SYNC`。
+3. **初始化失败处理**：`sp_device_init()` 汇总检查 I2C、补光灯、电机、按键四个驱动初始化状态；任一失败则 `initialized=0` 并返回对应错误状态，只有全部成功才 `initialized=1`。SHT30/BH1750 读数错误仍在采样路径返回并使样本无效。
+4. **报告与 Lab2 说明**：本文件精简至 60 行内；用户已明确选择不备份 Lab2，因此不声称存在可靠的 Lab2 恢复包。
+5. **范围控制**：`docs/reports/evidence/section2_verified_baseline/` 及 SHA256 清单未修改；阶段一 Qt、模拟器、协议、数据库、Wi-Fi 配置未修改。
+6. **重新构建**：同步 18 个固件文件到 SDK，清理旧 `libsmartpet_hw_check.a` 与 `libsht3x_lab.a` 后执行 `hb build --product-name bearpi_hm_nano_2`。
 
 ## 文件变更
 
-### 新增（仓库）
-
-- `firmware/SmartPet/include/`：`smartpet_types.h`、`i2c_bus.h`、`sht30_driver.h`、`bh1750_driver.h`、`light_driver.h`、`motor_driver.h`、`button_driver.h`、`device_service.h`
-- `firmware/SmartPet/drivers/`：`i2c_bus.c`、`sht30_driver.c`、`bh1750_driver.c`、`light_driver.c`、`motor_driver.c`、`button_driver.c`、`status_names.c`
-- `firmware/SmartPet/services/device_service.c`
-- `docs/reports/evidence/section2_verified_baseline/`（第二小节基线快照）
-- `docs/reports/evidence/stage2_section3_serial_20261223_220008.rtf`（第三小节回归日志）
-- `docs/reports/stage2-section3-review.md`
-
-### 修改
-
-- `firmware/SmartPet/src/smartpet_hw_check.c`（改为调用设备服务的回归任务）
-- `firmware/SmartPet/BUILD.gn`（新源文件列表）
-- `docs/reports/stage2-section3-review.md`（更新为回归通过）
-- SDK 内 `app/SmartPet/` 同步文件（非仓库）
-- 无 Qt/模拟器/协议/数据库修改。
-
-### 删除
-
-- `firmware/SmartPet/include/smartpet_hw_check.h`
-- `firmware/SmartPet/drivers/e53_ia1_probe.c`
-- `firmware/SmartPet/drivers/board_button_probe.c`
-- 项目根目录 `README.md` 保持用户主动删除状态，未恢复。
+- 修改：`firmware/SmartPet/drivers/i2c_bus.c`、`light_driver.c`、`motor_driver.c`、`button_driver.c`、`status_names.c`。
+- 修改：`firmware/SmartPet/include/smartpet_types.h`（新增 `SP_HW_ERR_INIT_SYNC`）、`include/device_service.h`（新增初始化锁创建接口）、`services/device_service.c`（互斥保护与全驱动失败处理）、`src/smartpet_hw_check.c`（任务启动前创建初始化锁）。
+- 修改：`docs/reports/stage2-section3-review.md`。
+- 保留但未纳入源码版本控制：`build/sec3_fix_build1.log`、`build/firmware/smartpet_section3_fix_all.fwpkg`。
+- 未修改：第二小节基线快照、阶段一工程、模拟器、协议、数据库、Wi-Fi 配置；根目录 `README.md` 保持用户删除状态。
 
 ## 测试结果
 
-| 项目 | 结果 |
-|---|---|
-| 第二小节代码基线保留 | 通过（`section2_verified_baseline` + SHA256 清单） |
-| 长按事件独立性确认 | 通过（两次 LONG 间隔约 26 个传感器样本；用户确认两次独立长按，各只上报一次） |
-| 第三小节正式驱动/服务分层 | 通过 |
-| 固件构建 | 通过（55 秒，无编译错误/警告） |
-| fwpkg 内容检查 | 通过（无 Lab2 残留，包含第三小节标记） |
-| SHT30 实物回归 | 通过（`VALID` 持续，无 `SHT30_COMM`/CRC/越界错误） |
-| BH1750 实物回归 | 通过（`VALID` 持续，光照随环境变化，无 `BH1750_COMM`） |
-| 补光灯实物回归 | 通过（自检 readback 正确 + 用户确认实物动作） |
-| 电机实物回归 | 通过（自检 readback 正确 + 用户确认短暂动作） |
-| 短按/长按实物回归 | 通过（1 次短按、2 次独立长按，各自只上报一次） |
-| 串口格式/异常处理回归 | 通过（无 `Output illegal string`、无 COMM/INVALID，无 Lab2 日志） |
+| 项目 | 结果 | 说明 |
+|---|---|---|
+| 固件构建 | 实际执行通过 | `BUILD_EXIT=0`，58 秒，日志无 `error:`/`warning:` |
+| fwpkg 内容检查 | 实际执行通过 | 1,495,212 字节；`[LAB2]=0`、`[LAST]=0`，含第三小节启动与锁失败标记 |
+| 基线快照完整性 | 检查通过 | `section2_verified_baseline` 与 SHA256 清单保留未改 |
+| 本次修复固件实物回归 | **尚未重新进行** | 新固件尚未烧录，SHT30/BH1750/灯/电机/按键/串口需重新实物验证 |
+| 第三小节旧固件实物回归 | 已实际执行（历史） | 归档 `20261223_220008`：`VALID=164`，无通信错误/非法串口，短按 1 次、长按 2 次各只上报一次 |
+| 阶段一 Qt/模拟器/协议/数据库回归 | 未重新执行 | 本节未修改相关代码 |
 
-## 未解决问题与风险
+```text
+构建：bearpi_hm_nano_2 build success，Cost Time 0:00:58，BUILD_EXIT=0
+固件：build/firmware/smartpet_section3_fix_all.fwpkg
+大小：1,495,212 字节
+SHA256：CB312C87204B914EDE64D2D00C786C74CC5BE16C4E619461B5D18F948BF9D72E
+日志：build/sec3_fix_build1.log
+```
 
-1. 按键在第三小节只做识别和上报，尚未绑定执行器动作；短按切换模式、长按切换手动并切换补光灯属于第四小节，本小节不做实物动作验证。
-2. 构建目录在重命名源文件后需清理旧静态库/对象，后续小节继续注意。
-3. SDK 启动噪声日志（`LOS_HwiCreate failed`、`osal_kthread_set_priority` 等）仍可能出现，不影响功能。
-4. 电机只做 300 ms 安全脉冲，不宣称真实通风效果。
-5. 烧录会替换 Lab2 运行固件，恢复依赖 Lab2 备份 fwpkg。
+## 未解决风险
 
-## 审核结论及下一节计划
+1. 修复后的固件尚未进行实物回归；旧日志只证明修复前固件通过，不能替代新固件验证。
+2. 按键动作绑定仍属于第四小节，本小节只完成识别和上报。
+3. 烧录会替换板子当前固件；按用户决定不备份 Lab2，不提供可靠恢复包。
+4. SDK 启动噪声日志（`LOS_HwiCreate failed`、`osal_kthread_set_priority` 等）仍可能存在。
 
-- 本节结论：**源码分层整理完成、构建通过、已实物回归通过**。
-- 等待用户审核本报告与归档日志。
-- 审核通过后进入第四小节：嵌入式业务逻辑与本地控制（自动/手动模式、阈值回差、按键短按/长按动作绑定、传感器异常处理），本小节不提前实现。
+## 审核结论
+
+- 审核问题已修复、重新构建通过；本次修复固件的实物回归尚未重新进行。
+- 等待用户审核，不进入第四小节；如用户要求，再烧录 `smartpet_section3_fix_all.fwpkg` 进行本次固件的实物回归。

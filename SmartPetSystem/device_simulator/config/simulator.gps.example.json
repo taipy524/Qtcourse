@@ -1,0 +1,18 @@
+{
+  "host": "127.0.0.1",
+  "port": 45678,
+  "device_id": "sim-gps-001",
+  "device_name": "GPS 模拟宠物项圈",
+  "role": "gps_tracker",
+  "model": "Virtual GPS Tracker (Stage 5 Simulator)",
+  "firmware_version": "0.1.0-sim-gps",
+  "heartbeat_interval_ms": 2000,
+  "gps_interval_ms": 1000,
+  "gps_status": "fixed",
+  "gps_latitude": 22.543096,
+  "gps_longitude": 114.057865,
+  "gps_auto_update": true,
+  "gps_step_latitude": 0.000030,
+  "gps_step_longitude": 0.000040,
+  "persist": false
+}

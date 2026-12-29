@@ -4,13 +4,16 @@
 #include "ui_helpers.h"
 
 #include <QDoubleSpinBox>
-#include <QFormLayout>
+#include <QFrame>
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QPushButton>
+#include <QResizeEvent>
+#include <QScrollArea>
+#include <QSizePolicy>
 #include <QSplitter>
 #include <QTableView>
 #include <QTimer>
@@ -35,36 +38,70 @@ ControlPage::ControlPage(ControlService *controlService, DeviceService *deviceSe
     title->setObjectName(QStringLiteral("pageTitle"));
     auto *subtitle = new QLabel(QStringLiteral("自动/手动策略由设备侧执行；Qt 的界面状态只由设备 hello、ACK 和 status 快照驱动。"), this);
     subtitle->setObjectName(QStringLiteral("pageSubtitle"));
+    subtitle->setWordWrap(true);
+    subtitle->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     m_connectionLabel = new QLabel(this);
     m_connectionLabel->setObjectName(QStringLiteral("hintLabel"));
+    m_connectionLabel->setWordWrap(true);
+    m_connectionLabel->setMinimumWidth(165);
+    m_connectionLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    header->setSpacing(16);
     header->addWidget(title);
-    header->addSpacing(16);
     header->addWidget(subtitle, 1);
     header->addWidget(m_connectionLabel);
     root->addLayout(header);
 
     auto *statusGroup = new QGroupBox(QStringLiteral("设备当前状态（权威状态来自设备）"), this);
-    auto *statusLayout = new QGridLayout(statusGroup);
-    m_modeValue = new QLabel(statusGroup);
-    m_lightValue = new QLabel(statusGroup);
-    m_motorValue = new QLabel(statusGroup);
-    m_reasonValue = new QLabel(statusGroup);
+    auto *statusLayout = new QVBoxLayout(statusGroup);
+    statusLayout->setContentsMargins(14, 16, 14, 12);
+    statusLayout->setSpacing(10);
+
+    auto *statusRow = new QHBoxLayout;
+    statusRow->setSpacing(24);
+    const auto addStatusItem = [&](const QString &captionText, QLabel **valueLabel) {
+        auto *box = new QWidget(statusGroup);
+        auto *boxLayout = new QVBoxLayout(box);
+        boxLayout->setContentsMargins(0, 0, 0, 0);
+        boxLayout->setSpacing(4);
+        auto *caption = new QLabel(captionText, box);
+        caption->setObjectName(QStringLiteral("hintLabel"));
+        auto *value = new QLabel(QStringLiteral("--"), box);
+        value->setObjectName(QStringLiteral("stateValue"));
+        value->setWordWrap(true);
+        value->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+        boxLayout->addWidget(caption);
+        boxLayout->addWidget(value);
+        statusRow->addWidget(box, 1);
+        *valueLabel = value;
+    };
+    addStatusItem(QStringLiteral("当前模式"), &m_modeValue);
+    addStatusItem(QStringLiteral("补光灯"), &m_lightValue);
+    addStatusItem(QStringLiteral("电机"), &m_motorValue);
+    statusLayout->addLayout(statusRow);
+
+    auto *statusFooter = new QGridLayout;
+    statusFooter->setContentsMargins(0, 0, 0, 0);
+    statusFooter->setHorizontalSpacing(12);
+    statusFooter->setVerticalSpacing(8);
+    auto *reasonCaption = new QLabel(QStringLiteral("最近控制原因"), statusGroup);
+    reasonCaption->setObjectName(QStringLiteral("hintLabel"));
+    reasonCaption->setMinimumWidth(92);
+    m_reasonValue = new QLabel(QStringLiteral("--"), statusGroup);
+    m_reasonValue->setObjectName(QStringLiteral("stateValue"));
     m_reasonValue->setWordWrap(true);
-    m_updatedValue = new QLabel(statusGroup);
-    m_modeValue->setObjectName(QStringLiteral("stateValue"));
-    m_lightValue->setObjectName(QStringLiteral("stateValue"));
-    m_motorValue->setObjectName(QStringLiteral("stateValue"));
-    statusLayout->addWidget(new QLabel(QStringLiteral("当前模式"), statusGroup), 0, 0);
-    statusLayout->addWidget(m_modeValue, 0, 1);
-    statusLayout->addWidget(new QLabel(QStringLiteral("补光灯"), statusGroup), 0, 2);
-    statusLayout->addWidget(m_lightValue, 0, 3);
-    statusLayout->addWidget(new QLabel(QStringLiteral("电机"), statusGroup), 0, 4);
-    statusLayout->addWidget(m_motorValue, 0, 5);
-    statusLayout->addWidget(new QLabel(QStringLiteral("最近控制原因"), statusGroup), 0, 6);
-    statusLayout->addWidget(m_reasonValue, 0, 7);
-    statusLayout->addWidget(new QLabel(QStringLiteral("状态更新时间"), statusGroup), 1, 0);
-    statusLayout->addWidget(m_updatedValue, 1, 1, 1, 3);
-    statusLayout->setColumnStretch(7, 1);
+    m_reasonValue->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    auto *updatedCaption = new QLabel(QStringLiteral("状态更新时间"), statusGroup);
+    updatedCaption->setObjectName(QStringLiteral("hintLabel"));
+    updatedCaption->setMinimumWidth(92);
+    m_updatedValue = new QLabel(QStringLiteral("--"), statusGroup);
+    m_updatedValue->setObjectName(QStringLiteral("stateValue"));
+    m_updatedValue->setWordWrap(true);
+    statusFooter->addWidget(reasonCaption, 0, 0, Qt::AlignTop);
+    statusFooter->addWidget(m_reasonValue, 0, 1);
+    statusFooter->addWidget(updatedCaption, 1, 0, Qt::AlignTop);
+    statusFooter->addWidget(m_updatedValue, 1, 1);
+    statusFooter->setColumnStretch(1, 1);
+    statusLayout->addLayout(statusFooter);
     root->addWidget(statusGroup);
 
     m_feedbackLabel = new QLabel(QStringLiteral("等待设备连接"), this);
@@ -72,8 +109,16 @@ ControlPage::ControlPage(ControlService *controlService, DeviceService *deviceSe
     m_feedbackLabel->setWordWrap(true);
     root->addWidget(m_feedbackLabel);
 
-    auto *splitter = new QSplitter(Qt::Horizontal, this);
-    auto *leftPanel = new QWidget(splitter);
+    m_splitter = new QSplitter(Qt::Horizontal, this);
+    m_splitter->setChildrenCollapsible(false);
+    auto *leftScroll = new QScrollArea(m_splitter);
+    leftScroll->setWidgetResizable(true);
+    leftScroll->setFrameShape(QFrame::NoFrame);
+    leftScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    leftScroll->setStyleSheet(QStringLiteral("QScrollArea { background: transparent; border: none; }"));
+    leftScroll->viewport()->setAutoFillBackground(false);
+    auto *leftPanel = new QWidget;
+    leftPanel->setAutoFillBackground(false);
     auto *leftLayout = new QVBoxLayout(leftPanel);
     leftLayout->setContentsMargins(0, 0, 8, 0);
     leftLayout->setSpacing(10);
@@ -82,12 +127,12 @@ ControlPage::ControlPage(ControlService *controlService, DeviceService *deviceSe
     auto *modeGroup = new QGroupBox(QStringLiteral("运行模式"), leftPanel);
     auto *modeLayout = new QVBoxLayout(modeGroup);
     auto *modeButtons = new QHBoxLayout;
+    modeButtons->setSpacing(8);
     m_autoButton = new QPushButton(QStringLiteral("切换为自动模式"), modeGroup);
     m_autoButton->setObjectName(QStringLiteral("primaryButton"));
     m_manualButton = new QPushButton(QStringLiteral("切换为手动模式"), modeGroup);
-    modeButtons->addWidget(m_autoButton);
-    modeButtons->addWidget(m_manualButton);
-    modeButtons->addStretch();
+    modeButtons->addWidget(m_autoButton, 1);
+    modeButtons->addWidget(m_manualButton, 1);
     modeLayout->addLayout(modeButtons);
     auto *modeHint = new QLabel(QStringLiteral("自动模式：设备根据阈值与回差自动控制补光灯和电机，手动执行器按钮不可用。\n手动模式：设备不执行自动规则，只接受 Qt 的手动开关命令；切换模式不会自动改变当前执行器状态。"), modeGroup);
     modeHint->setObjectName(QStringLiteral("hintLabel"));
@@ -98,16 +143,19 @@ ControlPage::ControlPage(ControlService *controlService, DeviceService *deviceSe
     // Manual actuators
     auto *manualGroup = new QGroupBox(QStringLiteral("手动控制执行器（仅手动模式可用）"), leftPanel);
     auto *manualLayout = new QVBoxLayout(manualGroup);
-    auto *actuatorRow = new QHBoxLayout;
+    auto *actuatorRow = new QGridLayout;
+    actuatorRow->setHorizontalSpacing(8);
+    actuatorRow->setVerticalSpacing(8);
     m_lightOnButton = new QPushButton(QStringLiteral("打开补光灯"), manualGroup);
     m_lightOffButton = new QPushButton(QStringLiteral("关闭补光灯"), manualGroup);
     m_motorOnButton = new QPushButton(QStringLiteral("开启电机"), manualGroup);
     m_motorOffButton = new QPushButton(QStringLiteral("关闭电机"), manualGroup);
-    actuatorRow->addWidget(m_lightOnButton);
-    actuatorRow->addWidget(m_lightOffButton);
-    actuatorRow->addWidget(m_motorOnButton);
-    actuatorRow->addWidget(m_motorOffButton);
-    actuatorRow->addStretch();
+    actuatorRow->addWidget(m_lightOnButton, 0, 0);
+    actuatorRow->addWidget(m_lightOffButton, 0, 1);
+    actuatorRow->addWidget(m_motorOnButton, 1, 0);
+    actuatorRow->addWidget(m_motorOffButton, 1, 1);
+    actuatorRow->setColumnStretch(0, 1);
+    actuatorRow->setColumnStretch(1, 1);
     manualLayout->addLayout(actuatorRow);
     auto *manualHint = new QLabel(QStringLiteral("每个开关按钮是一条真实 TCP 命令；发送后进入“等待设备应答”，收到匹配 ACK 才更新状态。手动模式下自动规则不会覆盖用户操作。"), manualGroup);
     manualHint->setObjectName(QStringLiteral("hintLabel"));
@@ -118,13 +166,19 @@ ControlPage::ControlPage(ControlService *controlService, DeviceService *deviceSe
     // Thresholds
     auto *thresholdGroup = new QGroupBox(QStringLiteral("阈值与回差（随命令保存到模拟设备/后续 BearPi）"), leftPanel);
     auto *thresholdLayout = new QVBoxLayout(thresholdGroup);
-    auto *form = new QFormLayout;
+    thresholdLayout->setSpacing(10);
+    auto *thresholdGrid = new QGridLayout;
+    thresholdGrid->setContentsMargins(0, 0, 0, 0);
+    thresholdGrid->setHorizontalSpacing(8);
+    thresholdGrid->setVerticalSpacing(10);
     auto makeSpin = [this](QWidget *parent, double minValue, double maxValue, double step, int decimals, const QString &suffix) {
         auto *spin = new QDoubleSpinBox(parent);
         spin->setRange(minValue, maxValue);
         spin->setSingleStep(step);
         spin->setDecimals(decimals);
         spin->setSuffix(suffix);
+        spin->setMinimumWidth(104);
+        spin->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         connect(spin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &ControlPage::onThresholdEdited);
         return spin;
     };
@@ -137,35 +191,44 @@ ControlPage::ControlPage(ControlService *controlService, DeviceService *deviceSe
     m_lightOn = makeSpin(thresholdGroup, 0.0, 200000.0, 10.0, 0, QStringLiteral(" lx"));
     m_lightOff = makeSpin(thresholdGroup, 0.0, 200000.0, 10.0, 0, QStringLiteral(" lx"));
 
-    auto makeTriple = [](QDoubleSpinBox *low, QDoubleSpinBox *high, QDoubleSpinBox *hyst, const QString &lowText,
-                         const QString &highText, const QString &hystText, QWidget *parent) {
-        auto *box = new QWidget(parent);
-        auto *layout = new QHBoxLayout(box);
-        layout->setContentsMargins(0, 0, 0, 0);
-        layout->addWidget(new QLabel(lowText, box));
-        layout->addWidget(low);
-        layout->addWidget(new QLabel(highText, box));
-        layout->addWidget(high);
-        layout->addWidget(new QLabel(hystText, box));
-        layout->addWidget(hyst);
-        layout->addStretch();
-        return box;
+    const auto addThresholdCaption = [&](int row, int column, const QString &text) {
+        auto *caption = new QLabel(text, thresholdGroup);
+        caption->setObjectName(QStringLiteral("hintLabel"));
+        caption->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        thresholdGrid->addWidget(caption, row, column);
     };
-    form->addRow(QStringLiteral("温度阈值"), makeTriple(m_tempLow, m_tempHigh, m_tempHyst,
-                                                   QStringLiteral("下限"), QStringLiteral("上限"), QStringLiteral("回差"), thresholdGroup));
-    form->addRow(QStringLiteral("湿度阈值"), makeTriple(m_humLow, m_humHigh, m_humHyst,
-                                                   QStringLiteral("下限"), QStringLiteral("上限"), QStringLiteral("回差"), thresholdGroup));
-    auto *lightBox = new QWidget(thresholdGroup);
-    auto *lightLayout = new QHBoxLayout(lightBox);
-    lightLayout->setContentsMargins(0, 0, 0, 0);
-    lightLayout->addWidget(new QLabel(QStringLiteral("低于"), lightBox));
-    lightLayout->addWidget(m_lightOn);
-    lightLayout->addWidget(new QLabel(QStringLiteral("开灯；达到"), lightBox));
-    lightLayout->addWidget(m_lightOff);
-    lightLayout->addWidget(new QLabel(QStringLiteral("关灯"), lightBox));
-    lightLayout->addStretch();
-    form->addRow(QStringLiteral("光照阈值"), lightBox);
-    thresholdLayout->addLayout(form);
+    const auto addRowTitle = [&](int row, const QString &text) {
+        auto *title = new QLabel(text, thresholdGroup);
+        title->setMinimumWidth(76);
+        title->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        thresholdGrid->addWidget(title, row, 0);
+    };
+    addRowTitle(0, QStringLiteral("温度阈值"));
+    addThresholdCaption(0, 1, QStringLiteral("下限"));
+    thresholdGrid->addWidget(m_tempLow, 0, 2);
+    addThresholdCaption(0, 3, QStringLiteral("上限"));
+    thresholdGrid->addWidget(m_tempHigh, 0, 4);
+    addThresholdCaption(0, 5, QStringLiteral("回差"));
+    thresholdGrid->addWidget(m_tempHyst, 0, 6);
+
+    addRowTitle(1, QStringLiteral("湿度阈值"));
+    addThresholdCaption(1, 1, QStringLiteral("下限"));
+    thresholdGrid->addWidget(m_humLow, 1, 2);
+    addThresholdCaption(1, 3, QStringLiteral("上限"));
+    thresholdGrid->addWidget(m_humHigh, 1, 4);
+    addThresholdCaption(1, 5, QStringLiteral("回差"));
+    thresholdGrid->addWidget(m_humHyst, 1, 6);
+
+    addRowTitle(2, QStringLiteral("光照阈值"));
+    addThresholdCaption(2, 1, QStringLiteral("低于"));
+    thresholdGrid->addWidget(m_lightOn, 2, 2);
+    addThresholdCaption(2, 3, QStringLiteral("开灯；达到"));
+    thresholdGrid->addWidget(m_lightOff, 2, 4);
+    addThresholdCaption(2, 5, QStringLiteral("关灯"));
+    thresholdGrid->setColumnStretch(2, 1);
+    thresholdGrid->setColumnStretch(4, 1);
+    thresholdGrid->setColumnStretch(6, 1);
+    thresholdLayout->addLayout(thresholdGrid);
 
     m_thresholdHint = new QLabel(QStringLiteral("规则：光照低于开灯阈值时开灯，达到关灯阈值才关灯；温度或湿度超过上限时开启电机，两项都回落到“上限减回差”以内才关闭。"), thresholdGroup);
     m_thresholdHint->setWordWrap(true);
@@ -182,7 +245,7 @@ ControlPage::ControlPage(ControlService *controlService, DeviceService *deviceSe
     leftLayout->addWidget(thresholdGroup, 1);
 
     // Logs
-    auto *logPanel = new QGroupBox(QStringLiteral("控制日志（手动命令、自动调节、设备本地变化）"), splitter);
+    auto *logPanel = new QGroupBox(QStringLiteral("控制日志（手动命令、自动调节、设备本地变化）"), m_splitter);
     auto *logLayout = new QVBoxLayout(logPanel);
     m_logTable = new QTableView(logPanel);
     m_logTable->setModel(m_logModel);
@@ -199,12 +262,13 @@ ControlPage::ControlPage(ControlService *controlService, DeviceService *deviceSe
     logHint->setWordWrap(true);
     logLayout->addWidget(logHint);
 
-    splitter->addWidget(leftPanel);
-    splitter->addWidget(logPanel);
-    splitter->setStretchFactor(0, 5);
-    splitter->setStretchFactor(1, 4);
-    splitter->setSizes({600, 540});
-    root->addWidget(splitter, 1);
+    leftScroll->setWidget(leftPanel);
+    m_splitter->addWidget(leftScroll);
+    m_splitter->addWidget(logPanel);
+    m_splitter->setStretchFactor(0, 5);
+    m_splitter->setStretchFactor(1, 4);
+    m_splitter->setSizes({600, 540});
+    root->addWidget(m_splitter, 1);
 
     connect(m_autoButton, &QPushButton::clicked, this, [this]() { applyMode(QStringLiteral("auto")); });
     connect(m_manualButton, &QPushButton::clicked, this, [this]() { applyMode(QStringLiteral("manual")); });
@@ -229,6 +293,22 @@ ControlPage::ControlPage(ControlService *controlService, DeviceService *deviceSe
 
     refreshState();
     reloadLogs();
+}
+
+void ControlPage::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    if (!m_splitter)
+        return;
+    const bool stacked = width() < 1100;
+    if (stacked == m_stacked)
+        return;
+    m_stacked = stacked;
+    m_splitter->setOrientation(stacked ? Qt::Vertical : Qt::Horizontal);
+    if (stacked)
+        m_splitter->setSizes({280, 200});
+    else
+        m_splitter->setSizes({600, 540});
 }
 
 void ControlPage::setFeedback(const QString &text, const QString &color)
@@ -288,13 +368,17 @@ void ControlPage::refreshState()
         m_motorValue->setText(QStringLiteral("--"));
         m_reasonValue->setText(QStringLiteral("--"));
         m_updatedValue->setText(QStringLiteral("--"));
+        m_autoButton->setText(QStringLiteral("切换为自动模式"));
+        m_manualButton->setText(QStringLiteral("切换为手动模式"));
     } else {
-        m_connectionLabel->setText(QStringLiteral("设备 %1 · %2").arg(deviceId, online ? QStringLiteral("在线") : QStringLiteral("离线")));
+        m_connectionLabel->setText(QStringLiteral("%1 · %2").arg(deviceId, online ? QStringLiteral("在线") : QStringLiteral("离线")));
         m_modeValue->setText(state.mode == QStringLiteral("auto") ? QStringLiteral("自动模式") : QStringLiteral("手动模式"));
         m_lightValue->setText(state.lightOn ? QStringLiteral("开启") : QStringLiteral("关闭"));
         m_motorValue->setText(state.motorOn ? QStringLiteral("开启") : QStringLiteral("关闭"));
         m_reasonValue->setText(state.lastReason.isEmpty() ? QStringLiteral("--") : actuatorReasonDisplayName(state.lastReason));
         m_updatedValue->setText(toLocalDisplay(state.updatedAt));
+        m_autoButton->setText(state.mode == QStringLiteral("auto") ? QStringLiteral("当前：自动模式") : QStringLiteral("切换为自动模式"));
+        m_manualButton->setText(state.mode == QStringLiteral("manual") ? QStringLiteral("当前：手动模式") : QStringLiteral("切换为手动模式"));
         if (!m_thresholdsDirty && !m_pending)
             populateThresholds(state.thresholds);
     }

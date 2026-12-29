@@ -6,6 +6,7 @@
 #include "device_repository.h"
 #include "environment_repository.h"
 #include "feeding_repository.h"
+#include "gps_repository.h"
 #include "pet_repository.h"
 #include "settings_repository.h"
 #include "time_utils.h"
@@ -34,6 +35,8 @@ private slots:
     void alarmDedupeRecoveryAndProcessing();
     void persistenceSurvivesReopen();
     void deviceStateAndLogs();
+    void gpsSchemaMigrationAndRepository();
+    void legacyV1DatabaseMigratesWithoutDataLoss();
 };
 
 void DatabaseTest::schemaEnablesForeignKeys()
@@ -324,7 +327,32 @@ void DatabaseTest::deviceStateAndLogs()
     QCOMPARE(loaded.size(), 1);
     QVERIFY(!loaded.first().online);
     QVERIFY(!loaded.first().transportConnected);
+    QVERIFY(loaded.first().snapshot.hasFeeder);
     QCOMPARE(loaded.first().snapshot.feederStockG, 320.0);
+
+    // Even a corrupt persisted GPS placeholder snapshot must never become a feeder.
+    PersistedDeviceState gpsState;
+    gpsState.deviceId = "gps-persist-001";
+    gpsState.deviceName = "持久化 GPS";
+    gpsState.role = "gps_tracker";
+    gpsState.snapshot.hasFeeder = true;
+    gpsState.snapshot.feederCapacityG = 500.0;
+    gpsState.snapshot.feederStockG = 100.0;
+    gpsState.source = "hardware";
+    gpsState.updatedAt = nowUtcIso();
+    QVERIFY(repo.saveDeviceState(gpsState, &error));
+    const QVector<PersistedDeviceState> withGps = repo.loadDeviceStates(&error);
+    QCOMPARE(withGps.size(), 2);
+    bool foundGps = false;
+    for (const PersistedDeviceState &row : withGps) {
+        if (row.deviceId == gpsState.deviceId) {
+            foundGps = true;
+            QVERIFY(!row.snapshot.hasFeeder);
+            QCOMPARE(row.snapshot.feederCapacityG, 0.0);
+            QCOMPARE(row.snapshot.feederStockG, 0.0);
+        }
+    }
+    QVERIFY(foundGps);
 
     DeviceLogEntry log;
     log.deviceId = "sim-hub-001";
@@ -357,6 +385,259 @@ void DatabaseTest::deviceStateAndLogs()
     QVERIFY(repo.updateControlLog(id, "completed", "{\"light_on\":true}", QString(), QString(), nowUtcIso(), QString(), &error));
     QCOMPARE(repo.listControlLogs(10, &error).size(), 1);
     QCOMPARE(repo.listControlLogs(10, &error).first().status, QString("completed"));
+}
+
+void DatabaseTest::gpsSchemaMigrationAndRepository()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    DatabaseManager db;
+    QVERIFY(openDatabase(db, dir));
+    QSqlQuery q(db.database());
+    QVERIFY(q.exec("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='gps_location'"));
+    QVERIFY(q.next());
+    QCOMPARE(q.value(0).toInt(), 1);
+    QVERIFY(q.exec("SELECT MAX(version) FROM schema_version"));
+    QVERIFY(q.next());
+    QCOMPARE(q.value(0).toInt(), 2);
+    QVERIFY(q.exec("SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name IN "
+                   "('ix_gps_location_device_time','ix_gps_location_time')"));
+    QVERIFY(q.next());
+    QCOMPARE(q.value(0).toInt(), 2);
+    // Repeated migrations are idempotent.
+    QString error;
+    QVERIFY2(db.initializeSchema(&error), qPrintable(error));
+    QVERIFY2(db.migrateSchema(&error), qPrintable(error));
+    QVERIFY(q.exec("SELECT MAX(version) FROM schema_version"));
+    QVERIFY(q.next());
+    QCOMPARE(q.value(0).toInt(), 2);
+
+    GpsRepository repo(&db);
+    GpsSample invalid;
+    invalid.deviceId = "gps-sim-001";
+    invalid.valid = false;
+    invalid.latitude = 22.5;
+    invalid.longitude = 114.0;
+    invalid.receivedAt = "2026-12-27T08:00:00.000Z";
+    invalid.source = "simulation";
+    error.clear();
+    QCOMPARE(repo.addValidSample(invalid, &error), 0);
+    QVERIFY(!error.isEmpty());
+
+    GpsSample badLatitude = invalid;
+    badLatitude.valid = true;
+    badLatitude.latitude = 91.0;
+    error.clear();
+    QCOMPARE(repo.addValidSample(badLatitude, &error), 0);
+    QVERIFY(!error.isEmpty());
+    badLatitude.latitude = 22.5;
+    badLatitude.longitude = -181.0;
+    QCOMPARE(repo.addValidSample(badLatitude, &error), 0);
+    badLatitude.longitude = 114.0;
+    badLatitude.source = "unknown";
+    QCOMPARE(repo.addValidSample(badLatitude, &error), 0);
+    badLatitude.source = "simulation";
+    badLatitude.deviceId.clear();
+    QCOMPARE(repo.addValidSample(badLatitude, &error), 0);
+    QCOMPARE(repo.count(&error), 0);
+
+    auto addSample = [&repo, &error](const QString &deviceId, double lat, double lon,
+                                     const QString &receivedAt, const QString &deviceTimestamp,
+                                     const QString &source) -> int {
+        GpsSample sample;
+        sample.deviceId = deviceId;
+        sample.valid = true;
+        sample.latitude = lat;
+        sample.longitude = lon;
+        sample.receivedAt = receivedAt;
+        sample.deviceTimestamp = deviceTimestamp;
+        sample.source = source;
+        return repo.addValidSample(sample, &error);
+    };
+    const int sample1 = addSample("gps-sim-001", 22.543010, 114.057800, "2026-12-27T07:59:58.000Z", "2026-12-27T07:59:57.900Z", "simulation");
+    QVERIFY2(sample1 > 0, qPrintable(error));
+    // (0, 0) is a legal coordinate value when the fix itself is valid.
+    const int sample2 = addSample("gps-sim-001", 0.0, 0.0, "2026-12-27T07:59:59.000Z", "2026-12-27T07:59:58.900Z", "simulation");
+    QVERIFY2(sample2 > 0, qPrintable(error));
+    const int sample3 = addSample("gps-sim-001", 22.543096, 114.057865, "2026-12-27T08:00:00.100Z", "2026-12-27T08:00:00.000Z", "hardware");
+    QVERIFY2(sample3 > 0, qPrintable(error));
+    const int sample4 = addSample("gps-other", 31.218723, 121.4, "2026-12-27T08:00:01.000Z", QString(), "simulation");
+    QVERIFY2(sample4 > 0, qPrintable(error));
+    QCOMPARE(repo.count(&error), 4);
+
+    GpsSample latest;
+    QVERIFY2(repo.latestValid("gps-sim-001", &latest, &error), qPrintable(error));
+    QCOMPARE(latest.latitude, 22.543096);
+    QCOMPARE(latest.longitude, 114.057865);
+    QCOMPARE(latest.receivedAt, QString("2026-12-27T08:00:00.100Z"));
+    QCOMPARE(latest.deviceTimestamp, QString("2026-12-27T08:00:00.000Z"));
+    QCOMPARE(latest.source, QString("hardware"));
+    error.clear();
+    QVERIFY(!repo.latestValid("no-such-device", &latest, &error));
+    QVERIFY(error.isEmpty());
+
+    const QVector<GpsSample> track = repo.queryTrack("gps-sim-001", QString(), QString(), 100, &error);
+    QCOMPARE(track.size(), 3); // only valid points of the requested device, ascending
+    QCOMPARE(track.at(0).latitude, 22.543010);
+    QCOMPARE(track.at(1).latitude, 0.0);
+    QCOMPARE(track.at(1).longitude, 0.0);
+    QCOMPARE(track.at(2).receivedAt, QString("2026-12-27T08:00:00.100Z"));
+
+    const QVector<GpsSample> ranged = repo.queryTrack("gps-sim-001", "2026-12-27T07:59:59.000Z",
+                                                       "2026-12-27T08:00:00.100Z", 100, &error);
+    QCOMPARE(ranged.size(), 2);
+    QCOMPARE(ranged.first().latitude, 0.0);
+    QCOMPARE(ranged.last().latitude, 22.543096);
+    QCOMPARE(repo.queryTrack("gps-sim-001", QString(), QString(), 2, &error).size(), 2);
+    QCOMPARE(repo.queryTrack("gps-other", QString(), QString(), 100, &error).size(), 1);
+    QCOMPARE(repo.queryTrack(QString(), QString(), QString(), 100, &error).size(), 0);
+
+    // Identical coordinates at different received_at are legitimate raw samples.
+    const int sample5 = addSample("gps-sim-001", 22.543096, 114.057865, "2026-12-27T08:00:01.100Z", "2026-12-27T08:00:01.000Z", "hardware");
+    QVERIFY2(sample5 > 0, qPrintable(error));
+    QCOMPARE(repo.count(&error), 5);
+    QCOMPARE(repo.queryTrack("gps-sim-001", QString(), QString(), 100, &error).size(), 4);
+}
+
+void DatabaseTest::legacyV1DatabaseMigratesWithoutDataLoss()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath("smartpet.db");
+    int petId = 0;
+    {
+        DatabaseManager db;
+        QString error;
+        QVERIFY2(db.open(path, &error), qPrintable(error));
+        QVERIFY2(db.initializeSchema(&error), qPrintable(error));
+
+        PetRepository pets(&db);
+        Pet pet;
+        pet.name = "迁移保留";
+        pet.species = "猫";
+        pet.ageYears = 2.0;
+        pet.weightKg = 4.2;
+        petId = pets.add(pet, &error);
+        QVERIFY2(petId > 0, qPrintable(error));
+
+        FeedingRepository feeding(&db);
+        FeedingPlan plan;
+        plan.petId = petId;
+        plan.planName = "迁移早餐";
+        plan.feedTime = "08:30";
+        plan.amountG = 35.0;
+        QVERIFY2(feeding.addPlan(plan, &error) > 0, qPrintable(error));
+        QVERIFY2(feeding.saveFeederState("sim-hub-001", 500.0, 320.0, "simulation", nowUtcIso(), &error),
+                 qPrintable(error));
+
+        EnvironmentRepository env(&db);
+        EnvSample sample;
+        sample.deviceId = "sim-hub-001";
+        sample.temperatureC = 23.5;
+        sample.humidityPct = 55.0;
+        sample.lightLux = 420.0;
+        sample.deviceTimestamp = "2026-12-27T07:00:00.000Z";
+        sample.receivedAt = "2026-12-27T07:00:00.100Z";
+        sample.source = "simulation";
+        QVERIFY2(env.addSample(sample, &error) > 0, qPrintable(error));
+
+        DeviceRepository devices(&db);
+        PersistedDeviceState device;
+        device.deviceId = "sim-hub-001";
+        device.deviceName = "迁移环境设备";
+        device.role = "all_in_one";
+        device.snapshot.hasFeeder = true;
+        device.snapshot.feederCapacityG = 500.0;
+        device.snapshot.feederStockG = 320.0;
+        device.source = "simulation";
+        device.updatedAt = nowUtcIso();
+        QVERIFY2(devices.saveDeviceState(device, &error), qPrintable(error));
+
+        SettingsRepository settings(&db);
+        QVERIFY2(settings.setDoubleValue(SettingsRepository::lowStockThresholdKey(), 88.5, &error), qPrintable(error));
+
+        // Simulate a real v1 database snapshot: no gps_location table, no version 2 row.
+        QSqlQuery q(db.database());
+        QVERIFY(q.exec("DROP TABLE gps_location"));
+        QVERIFY(q.exec("DELETE FROM schema_version WHERE version = 2"));
+        QVERIFY(q.exec("SELECT MAX(version) FROM schema_version"));
+        QVERIFY(q.next());
+        QCOMPARE(q.value(0).toInt(), 1);
+        QVERIFY(q.exec("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='gps_location'"));
+        QVERIFY(q.next());
+        QCOMPARE(q.value(0).toInt(), 0);
+    }
+    {
+        DatabaseManager db;
+        QString error;
+        QVERIFY2(db.open(path, &error), qPrintable(error));
+        QVERIFY2(db.initializeSchema(&error), qPrintable(error));
+
+        QSqlQuery q(db.database());
+        QVERIFY(q.exec("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='gps_location'"));
+        QVERIFY(q.next());
+        QCOMPARE(q.value(0).toInt(), 1);
+        QVERIFY(q.exec("SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name IN "
+                       "('ix_gps_location_device_time','ix_gps_location_time')"));
+        QVERIFY(q.next());
+        QCOMPARE(q.value(0).toInt(), 2);
+        QVERIFY(q.exec("SELECT MAX(version) FROM schema_version"));
+        QVERIFY(q.next());
+        QCOMPARE(q.value(0).toInt(), 2);
+
+        PetRepository pets(&db);
+        Pet pet;
+        QVERIFY2(pets.get(petId, &pet, &error), qPrintable(error));
+        QCOMPARE(pet.name, QString("迁移保留"));
+        QCOMPARE(pet.weightKg, 4.2);
+
+        FeedingRepository feeding(&db);
+        QCOMPARE(feeding.listPlans(&error).size(), 1);
+        QCOMPARE(feeding.listPlans(&error).first().planName, QString("迁移早餐"));
+        FeederState feeder;
+        QVERIFY2(feeding.feederState("sim-hub-001", &feeder, &error), qPrintable(error));
+        QCOMPARE(feeder.stockG, 320.0);
+
+        EnvironmentRepository env(&db);
+        QCOMPARE(env.count(&error), 1);
+        const QVector<EnvSample> samples = env.queryRange(QString(), QString(), 10, &error);
+        QCOMPARE(samples.size(), 1);
+        QCOMPARE(samples.first().temperatureC, 23.5);
+
+        DeviceRepository devices(&db);
+        const QVector<PersistedDeviceState> states = devices.loadDeviceStates(&error);
+        QCOMPARE(states.size(), 1);
+        QCOMPARE(states.first().deviceId, QString("sim-hub-001"));
+        QCOMPARE(states.first().snapshot.feederStockG, 320.0);
+        QVERIFY(states.first().snapshot.hasFeeder);
+
+        SettingsRepository settings(&db);
+        QCOMPARE(settings.doubleValue(SettingsRepository::lowStockThresholdKey(), 80.0), 88.5);
+
+        GpsRepository gps(&db);
+        GpsSample sample;
+        sample.deviceId = "gps-after-migration";
+        sample.valid = true;
+        sample.latitude = 22.543096;
+        sample.longitude = 114.057865;
+        sample.deviceTimestamp = "2026-12-27T08:00:00.000Z";
+        sample.receivedAt = "2026-12-27T08:00:00.100Z";
+        sample.source = "hardware";
+        QVERIFY2(gps.addValidSample(sample, &error) > 0, qPrintable(error));
+        GpsSample latest;
+        QVERIFY(gps.latestValid("gps-after-migration", &latest, &error));
+        QCOMPARE(latest.latitude, 22.543096);
+
+        // Repeated initialize/migration must not destroy old data or duplicate version rows.
+        QVERIFY2(db.initializeSchema(&error), qPrintable(error));
+        QVERIFY2(db.migrateSchema(&error), qPrintable(error));
+        QCOMPARE(env.count(&error), 1);
+        QCOMPARE(gps.count(&error), 1);
+        QCOMPARE(pets.list(QString(), &error).size(), 1);
+        QVERIFY(q.exec("SELECT COUNT(*) FROM schema_version WHERE version = 2"));
+        QVERIFY(q.next());
+        QCOMPARE(q.value(0).toInt(), 1);
+    }
 }
 
 QTEST_GUILESS_MAIN(DatabaseTest)

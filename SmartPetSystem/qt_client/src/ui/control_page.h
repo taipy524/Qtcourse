@@ -9,6 +9,8 @@
 class QDoubleSpinBox;
 class QLabel;
 class QPushButton;
+class QResizeEvent;
+class QSplitter;
 class QTableView;
 
 namespace smartpet {
@@ -18,6 +20,9 @@ class ControlPage : public QWidget
     Q_OBJECT
 public:
     ControlPage(ControlService *controlService, DeviceService *deviceService, QWidget *parent = nullptr);
+
+protected:
+    void resizeEvent(QResizeEvent *event) override;
 
 private slots:
     void refreshState();
@@ -69,7 +74,9 @@ private:
 
     RecordTableModel *m_logModel = nullptr;
     QTableView *m_logTable = nullptr;
+    QSplitter *m_splitter = nullptr;
 
+    bool m_stacked = false;
     bool m_pending = false;
     QString m_pendingRequestId;
     QString m_pendingCommand;

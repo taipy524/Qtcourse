@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [string]$HostName = "127.0.0.1",
+    [string]$HostName = "192.168.43.4",
     [int]$Port = 45678,
     [string]$DataDir = "",
     [string]$DeviceId = "sim-hub-001",

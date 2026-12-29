@@ -29,10 +29,18 @@ SpHwStatus sp_i2c_bus_init(void)
         return SP_HW_OK;
     }
 
-    IoTGpioInit(SP_I2C1_SDA);
-    IoTGpioSetFunc(SP_I2C1_SDA, SP_I2C1_FUNC);
-    IoTGpioInit(SP_I2C1_SCL);
-    IoTGpioSetFunc(SP_I2C1_SCL, SP_I2C1_FUNC);
+    if (IoTGpioInit(SP_I2C1_SDA) != IOT_SUCCESS) {
+        return SP_HW_ERR_GPIO;
+    }
+    if (IoTGpioSetFunc(SP_I2C1_SDA, SP_I2C1_FUNC) != IOT_SUCCESS) {
+        return SP_HW_ERR_GPIO;
+    }
+    if (IoTGpioInit(SP_I2C1_SCL) != IOT_SUCCESS) {
+        return SP_HW_ERR_GPIO;
+    }
+    if (IoTGpioSetFunc(SP_I2C1_SCL, SP_I2C1_FUNC) != IOT_SUCCESS) {
+        return SP_HW_ERR_GPIO;
+    }
 
     ret = IoTI2cInit(SP_I2C_IDX, SP_I2C_BAUDRATE);
     if (ret != IOT_SUCCESS) {

@@ -48,6 +48,7 @@ private:
         QTcpSocket *socket = nullptr;
         MessageFramer framer;
         QString peer;
+        bool gpsTrackerSession = false;
     };
 
     void onReadyRead(quint64 connId);

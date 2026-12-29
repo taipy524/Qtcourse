@@ -105,10 +105,14 @@ void DeviceServer::onReadyRead(quint64 connId)
     for (const QByteArray &frame : batch.frames) {
         if (!m_sessions.contains(connId))
             break;
-        const DecodedMessage decoded = decodeFrame(frame, true);
+        const DecodedMessage decoded = decodeFrame(frame, true, s->gpsTrackerSession);
         if (!decoded.ok) {
             emit frameRejected(connId, peer, frame.left(4096), decoded.errorCode, decoded.error);
             continue;
+        }
+        if (decoded.root.value(QStringLiteral("msg_type")).toString() == QStringLiteral("hello")
+            && decoded.payload.value(QStringLiteral("role")).toString() == QStringLiteral("gps_tracker")) {
+            s->gpsTrackerSession = true;
         }
         emit messageReceived(connId, peer, decoded.root, frame);
     }

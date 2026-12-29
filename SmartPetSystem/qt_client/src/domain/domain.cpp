@@ -2,6 +2,16 @@
 
 namespace smartpet {
 
+bool isGpsTrackerRole(const QString &role)
+{
+    return role == QStringLiteral("gps_tracker");
+}
+
+bool isEnvironmentRole(const QString &role)
+{
+    return role == QStringLiteral("environment_hub") || role == QStringLiteral("all_in_one");
+}
+
 QString sourceDisplayName(const QString &source)
 {
     if (source == QStringLiteral("simulation"))
@@ -19,7 +29,18 @@ QString deviceRoleDisplayName(const QString &role)
         return QStringLiteral("环境控制设备");
     if (role == QStringLiteral("feeder"))
         return QStringLiteral("模拟投喂器");
+    if (role == QStringLiteral("gps_tracker"))
+        return QStringLiteral("GPS 定位设备");
     return role;
+}
+
+QString gpsStatusDisplayName(const QString &status)
+{
+    if (status == QStringLiteral("fixed")) return QStringLiteral("已定位");
+    if (status == QStringLiteral("searching")) return QStringLiteral("搜索卫星");
+    if (status == QStringLiteral("no_fix")) return QStringLiteral("暂无有效定位");
+    if (status == QStringLiteral("unavailable")) return QStringLiteral("定位不可用");
+    return status.isEmpty() ? QStringLiteral("未知") : status;
 }
 
 QString commandDisplayName(const QString &command)
@@ -108,6 +129,7 @@ QString logCategoryDisplayName(const QString &category)
     if (category == QStringLiteral("status")) return QStringLiteral("状态");
     if (category == QStringLiteral("event")) return QStringLiteral("事件");
     if (category == QStringLiteral("hello")) return QStringLiteral("握手");
+    if (category == QStringLiteral("gps")) return QStringLiteral("定位");
     if (category == QStringLiteral("protocol")) return QStringLiteral("协议");
     if (category == QStringLiteral("system")) return QStringLiteral("系统");
     return category;

@@ -58,6 +58,7 @@ Write-Host ""
 Write-Host "构建完成："
 Write-Host "  $(Join-Path $buildDir 'qt_client\smartpet_client.exe')"
 Write-Host "  $(Join-Path $buildDir 'device_simulator\smartpet_simulator.exe')"
+Write-Host "  $(Join-Path $buildDir 'device_simulator\smartpet_feeding_simulator.exe')"
 
 if ($RunTests) {
     & $ctest --test-dir $buildDir --output-on-failure

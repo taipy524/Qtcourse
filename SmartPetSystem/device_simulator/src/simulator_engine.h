@@ -22,6 +22,9 @@ struct SimulatorConfig
 
     double capacityG = 500.0;
     double initialStockG = 350.0;
+    double feederAutoThresholdG = 100.0;
+    double feederAutoAddG = 100.0;
+    int feederAutoCheckIntervalMs = 500;
     double baseTemperatureC = 24.0;
     double baseHumidityPct = 52.0;
     double baseLightLux = 320.0;
@@ -29,6 +32,15 @@ struct SimulatorConfig
     int telemetryIntervalMs = 1000;
     int heartbeatIntervalMs = 2000;
     quint32 randomSeed = 20261222;
+
+    // Optional GPS simulator mode (role == "gps_tracker"); unused by the legacy environment role.
+    int gpsIntervalMs = 1000;
+    QString gpsStatus = QStringLiteral("searching"); // fixed | searching | no_fix | unavailable
+    double gpsLatitude = 22.543096;
+    double gpsLongitude = 114.057865;
+    bool gpsAutoUpdate = true;
+    double gpsStepLatitude = 0.00003;
+    double gpsStepLongitude = 0.00004;
 
     bool persistState = false;
     QString stateFilePath;
@@ -45,7 +57,19 @@ public:
 
     const SimulatorConfig &config() const { return m_config; }
     QString deviceId() const { return m_config.deviceId; }
+    bool isGpsMode() const { return m_config.role == QStringLiteral("gps_tracker"); }
+    bool isFeederMode() const { return m_config.role == QStringLiteral("feeder"); }
     bool transportActive() const { return m_transportActive; }
+    double totalDispensedG() const { return m_totalDispensedG; }
+    int feedCount() const { return m_feedCount; }
+    bool feederAutoMode() const { return m_feederAutoMode; }
+    double feederAutoThresholdG() const { return m_feederAutoThresholdG; }
+    double feederAutoAddG() const { return m_feederAutoAddG; }
+    int autoRefillCount() const { return m_autoRefillCount; }
+    QString gpsFixStatus() const { return m_gpsFixStatus; }
+    double gpsLatitude() const { return m_gpsLatitude; }
+    double gpsLongitude() const { return m_gpsLongitude; }
+    bool gpsAutoUpdate() const { return m_gpsAutoUpdate; }
     QString mode() const { return m_mode; }
     bool lightOn() const { return m_lightOn; }
     bool motorOn() const { return m_motorOn; }
@@ -69,7 +93,14 @@ public:
     void setOverrideEnabled(bool enabled);
     void setOverrideValues(double temperatureC, double humidityPct, double lightLux);
     void setBaseValues(double temperatureC, double humidityPct, double lightLux);
+    void setStockG(double stockG);
+    bool setFeederAutoRule(bool enabled, double thresholdG, double addG, QString *error = nullptr);
+    void evaluateFeederAuto();
     void sendTelemetryNow();
+    void sendGpsNow();
+    void setGpsFixStatus(const QString &status);
+    void setGpsPosition(double latitude, double longitude);
+    void setGpsAutoUpdate(bool enabled);
     void resetState();
     void resetRandom(quint32 seed);
 
@@ -86,6 +117,7 @@ signals:
 
 private slots:
     void sendHeartbeat();
+    void sendGpsPeriodic();
 
 private:
     QJsonObject makeMessage(const QString &msgType, const QJsonObject &payload,
@@ -93,6 +125,9 @@ private:
     void sendHello();
     void sendStatus(const QString &reasonCode, const QStringList &changed);
     void sendTelemetry();
+    QJsonObject buildGpsPayload() const;
+    void advanceGpsPosition();
+    QString gpsStateSummary() const;
     void evaluateAuto(double temperatureC, double humidityPct, double lightLux);
     void executeCommand(const QString &requestId, const QString &command, const QJsonObject &params);
     void sendAck(const QString &requestId, const QString &command, bool success, const QString &status,
@@ -123,14 +158,27 @@ private:
     Thresholds m_thresholds;
     double m_capacityG = 500.0;
     double m_stockG = 350.0;
+    double m_totalDispensedG = 0.0;
+    int m_feedCount = 0;
+    bool m_feederAutoMode = false;
+    double m_feederAutoThresholdG = 100.0;
+    double m_feederAutoAddG = 100.0;
+    int m_autoRefillCount = 0;
 
     double m_currentTemp = 24.0;
     double m_currentHumidity = 52.0;
     double m_currentLight = 320.0;
 
+    QString m_gpsFixStatus = QStringLiteral("searching");
+    double m_gpsLatitude = 22.543096;
+    double m_gpsLongitude = 114.057865;
+    bool m_gpsAutoUpdate = true;
+
     qint64 m_seq = 0;
     QTimer *m_heartbeatTimer = nullptr;
     QTimer *m_telemetryTimer = nullptr;
+    QTimer *m_gpsTimer = nullptr;
+    QTimer *m_feederAutoTimer = nullptr;
     QRandomGenerator m_rng;
 
     QSet<QString> m_pendingRequests;

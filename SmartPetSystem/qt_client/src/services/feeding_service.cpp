@@ -42,8 +42,43 @@ void FeedingService::onSchedulerTick()
     processSchedulesAt(QDateTime::currentDateTime());
 }
 
-QString FeedingService::primaryDeviceId() const
+QString FeedingService::feederDeviceId() const
 {
+    const QStringList ids = m_deviceService->deviceIds();
+    // Prefer an online dedicated feeder simulator over a combined all_in_one simulator.
+    for (const QString &deviceId : ids) {
+        const DeviceService::DeviceState state = m_deviceService->state(deviceId);
+        if (state.hasFeeder && state.source == simulationSource() && state.role == QStringLiteral("feeder")
+            && m_deviceService->isOnline(deviceId)) {
+            return deviceId;
+        }
+    }
+
+    QString offlineSimFeeder;
+    QString onlineOtherFeeder;
+    QString offlineOtherFeeder;
+
+    for (const QString &deviceId : ids) {
+        const DeviceService::DeviceState state = m_deviceService->state(deviceId);
+        if (!state.hasFeeder)
+            continue;
+        const bool simulation = state.source == simulationSource();
+        const bool online = m_deviceService->isOnline(deviceId);
+        if (simulation && online)
+            return deviceId;
+        if (simulation && offlineSimFeeder.isEmpty())
+            offlineSimFeeder = deviceId;
+        if (!simulation && online && onlineOtherFeeder.isEmpty())
+            onlineOtherFeeder = deviceId;
+        if (!simulation && offlineOtherFeeder.isEmpty())
+            offlineOtherFeeder = deviceId;
+    }
+    if (!offlineSimFeeder.isEmpty())
+        return offlineSimFeeder;
+    if (!onlineOtherFeeder.isEmpty())
+        return onlineOtherFeeder;
+    if (!offlineOtherFeeder.isEmpty())
+        return offlineOtherFeeder;
     return m_deviceService->primaryDeviceId();
 }
 
@@ -133,7 +168,7 @@ bool FeedingService::setLowStockThreshold(double thresholdG, QString *error)
     if (!m_settingsRepository->setDoubleValue(SettingsRepository::lowStockThresholdKey(), thresholdG, error))
         return false;
     emit lowThresholdChanged(thresholdG);
-    const QString deviceId = primaryDeviceId();
+    const QString deviceId = feederDeviceId();
     if (!deviceId.isEmpty())
         evaluateLowStock(deviceId);
     emit feederStateChanged();
@@ -144,7 +179,7 @@ FeederState FeedingService::currentFeederState() const
 {
     FeederState state;
     state.lowThresholdG = lowStockThreshold();
-    const QString deviceId = primaryDeviceId();
+    const QString deviceId = feederDeviceId();
     if (!deviceId.isEmpty() && m_deviceService->hasDevice(deviceId)) {
         const DeviceService::DeviceState device = m_deviceService->state(deviceId);
         state.deviceId = deviceId;
@@ -162,7 +197,7 @@ FeederState FeedingService::currentFeederState() const
 
 void FeedingService::refreshLowStock()
 {
-    const QString deviceId = primaryDeviceId();
+    const QString deviceId = feederDeviceId();
     if (!deviceId.isEmpty())
         evaluateLowStock(deviceId);
 }
@@ -230,7 +265,7 @@ void FeedingService::reportFeedFailure(const FeedingRecord &record, const QStrin
     const QString message = QStringLiteral("%1（%2，计划 %3 g）：%4")
                                 .arg(record.petName, record.planName.isEmpty() ? triggerDisplayName(record.triggerType) : record.planName)
                                 .arg(record.plannedWeightG, 0, 'f', 1).arg(detail);
-    m_alarmService->reportEvent(QStringLiteral("feed_failed"), title, message, record.source.isEmpty() ? QString() : primaryDeviceId(),
+    m_alarmService->reportEvent(QStringLiteral("feed_failed"), title, message, record.source.isEmpty() ? QString() : feederDeviceId(),
                                 record.source.isEmpty() ? simulationSource() : record.source,
                                 record.hasPet ? record.petId : 0, QStringLiteral("warning"));
 }
@@ -250,13 +285,23 @@ SubmitOutcome FeedingService::manualFeed(int petId, double weightG)
         outcome.errorMessage = QStringLiteral("模拟投喂重量必须在 1 到 500 g 之间");
         return outcome;
     }
-    const QString deviceId = primaryDeviceId();
-    if (deviceId.isEmpty() || !m_deviceService->isOnline(deviceId)) {
+    const QString deviceId = feederDeviceId();
+    if (deviceId.isEmpty() || !m_deviceService->hasDevice(deviceId)) {
         outcome.errorCode = QStringLiteral("OFFLINE");
-        outcome.errorMessage = QStringLiteral("设备离线，未发送模拟投喂命令");
+        outcome.errorMessage = QStringLiteral("未发现模拟投喂器，未发送模拟投喂命令");
         return outcome;
     }
     const DeviceService::DeviceState state = m_deviceService->state(deviceId);
+    if (!state.hasFeeder) {
+        outcome.errorCode = QStringLiteral("NO_FEEDER");
+        outcome.errorMessage = QStringLiteral("当前主设备没有模拟投喂器，请启动并连接设备模拟器");
+        return outcome;
+    }
+    if (!m_deviceService->isOnline(deviceId)) {
+        outcome.errorCode = QStringLiteral("OFFLINE");
+        outcome.errorMessage = QStringLiteral("模拟投喂器离线，未发送模拟投喂命令");
+        return outcome;
+    }
     outcome.requestId = m_commandManager->newRequestId();
 
     const QString now = nowUtcIso();
@@ -299,7 +344,7 @@ SubmitOutcome FeedingService::manualFeed(int petId, double weightG)
     emit recordsChanged();
     emit busyChanged();
     emit feedingPending(outcome.requestId, QStringLiteral("feed"),
-                        QStringLiteral("投喂命令已发送，等待模拟设备应答（%1 g）").arg(weightG, 0, 'f', 1));
+                        QStringLiteral("投喂命令已发送，等待设备确认"));
     return outcome;
 }
 
@@ -311,10 +356,21 @@ SubmitOutcome FeedingService::startRefill(double amountG)
         outcome.errorMessage = QStringLiteral("补充量必须为大于 0 的数值");
         return outcome;
     }
-    const QString deviceId = primaryDeviceId();
-    if (deviceId.isEmpty() || !m_deviceService->isOnline(deviceId)) {
+    const QString deviceId = feederDeviceId();
+    if (deviceId.isEmpty() || !m_deviceService->hasDevice(deviceId)) {
         outcome.errorCode = QStringLiteral("OFFLINE");
-        outcome.errorMessage = QStringLiteral("设备离线，未发送补充储粮命令");
+        outcome.errorMessage = QStringLiteral("未发现模拟投喂器，未发送补充储粮命令");
+        return outcome;
+    }
+    const DeviceService::DeviceState state = m_deviceService->state(deviceId);
+    if (!state.hasFeeder) {
+        outcome.errorCode = QStringLiteral("NO_FEEDER");
+        outcome.errorMessage = QStringLiteral("当前主设备没有模拟投喂器，请启动并连接设备模拟器");
+        return outcome;
+    }
+    if (!m_deviceService->isOnline(deviceId)) {
+        outcome.errorCode = QStringLiteral("OFFLINE");
+        outcome.errorMessage = QStringLiteral("模拟投喂器离线，未发送补充储粮命令");
         return outcome;
     }
     outcome = m_commandManager->submit(deviceId, QStringLiteral("refill"),
@@ -325,7 +381,57 @@ SubmitOutcome FeedingService::startRefill(double amountG)
     ++m_pendingRefillCount;
     emit busyChanged();
     emit feedingPending(outcome.requestId, QStringLiteral("refill"),
-                        QStringLiteral("补充储粮命令已发送，等待模拟设备应答（%1 g）").arg(amountG, 0, 'f', 1));
+                        QStringLiteral("添加饲料命令已发送，等待设备确认"));
+    return outcome;
+}
+
+SubmitOutcome FeedingService::setFeederAuto(bool enabled, double thresholdG, double addG)
+{
+    SubmitOutcome outcome;
+    if (!std::isfinite(thresholdG) || !std::isfinite(addG)
+        || thresholdG <= 0.0 || thresholdG > 5000.0 || addG <= 0.0 || addG > 5000.0) {
+        outcome.errorCode = QStringLiteral("INVALID_PARAMS");
+        outcome.errorMessage = QStringLiteral("自动补粮阈值和补粮量必须在 (0, 5000] g 范围内");
+        return outcome;
+    }
+    const QString deviceId = feederDeviceId();
+    if (deviceId.isEmpty() || !m_deviceService->hasDevice(deviceId)) {
+        outcome.errorCode = QStringLiteral("OFFLINE");
+        outcome.errorMessage = QStringLiteral("未发现模拟投喂器，无法设置自动补粮规则");
+        return outcome;
+    }
+    const DeviceService::DeviceState state = m_deviceService->state(deviceId);
+    if (!state.hasFeeder) {
+        outcome.errorCode = QStringLiteral("NO_FEEDER");
+        outcome.errorMessage = QStringLiteral("当前设备没有模拟投喂器");
+        return outcome;
+    }
+    if (!m_deviceService->isOnline(deviceId)) {
+        outcome.errorCode = QStringLiteral("OFFLINE");
+        outcome.errorMessage = QStringLiteral("模拟投喂器离线，无法设置自动补粮规则");
+        return outcome;
+    }
+    if (thresholdG > state.feederCapacityG + 1e-6 || addG > state.feederCapacityG + 1e-6) {
+        outcome.errorCode = QStringLiteral("INVALID_PARAMS");
+        outcome.errorMessage = QStringLiteral("自动补粮阈值和补粮量不能超过投喂器容量 %1 g")
+                                   .arg(state.feederCapacityG, 0, 'f', 1);
+        return outcome;
+    }
+    QJsonObject params;
+    params.insert(QStringLiteral("enabled"), enabled);
+    params.insert(QStringLiteral("threshold_g"), thresholdG);
+    params.insert(QStringLiteral("add_g"), addG);
+    outcome = m_commandManager->submit(deviceId, QStringLiteral("set_feeder_auto"), params,
+                                       QStringLiteral("qt_manual"),
+                                       enabled ? QStringLiteral("USER_FEEDER_AUTO_ON")
+                                               : QStringLiteral("USER_FEEDER_AUTO_OFF"),
+                                       0);
+    if (!outcome.accepted)
+        return outcome;
+    ++m_pendingFeederConfigCount;
+    emit busyChanged();
+    emit feedingPending(outcome.requestId, QStringLiteral("set_feeder_auto"),
+                        QStringLiteral("自动补粮规则已发送，等待设备确认"));
     return outcome;
 }
 
@@ -362,9 +468,17 @@ void FeedingService::processSchedulesAt(const QDateTime &localNow)
             continue;
         }
 
-        const QString deviceId = primaryDeviceId();
+        const QString deviceId = feederDeviceId();
+        const bool hasFeederDevice = !deviceId.isEmpty() && m_deviceService->hasDevice(deviceId);
+        const DeviceService::DeviceState feederState = hasFeederDevice
+            ? m_deviceService->state(deviceId) : DeviceService::DeviceState();
         SubmitOutcome outcome;
-        if (deviceId.isEmpty() || !m_deviceService->isOnline(deviceId)) {
+        if (!hasFeederDevice || !feederState.hasFeeder) {
+            outcome.accepted = false;
+            outcome.requestId = requestId;
+            outcome.errorCode = hasFeederDevice ? QStringLiteral("NO_FEEDER") : QStringLiteral("OFFLINE");
+            outcome.errorMessage = QStringLiteral("计划触发时没有可用的模拟投喂器，未发送模拟投喂命令");
+        } else if (!m_deviceService->isOnline(deviceId)) {
             outcome.accepted = false;
             outcome.requestId = requestId;
             outcome.errorCode = QStringLiteral("OFFLINE");
@@ -425,6 +539,9 @@ void FeedingService::onCommandFinished(const CommandResult &result)
             --m_pendingRefillCount;
         if (result.success)
             evaluateLowStock(result.deviceId);
+    } else if (result.command == QStringLiteral("set_feeder_auto")) {
+        if (m_pendingFeederConfigCount > 0)
+            --m_pendingFeederConfigCount;
     } else {
         return;
     }

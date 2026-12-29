@@ -7,6 +7,7 @@
 class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
+class QGroupBox;
 class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
@@ -34,6 +35,10 @@ private slots:
     void onEngineFailModeChanged(SimulatorEngine::FailMode mode);
     void onSendInvalidFrame();
     void onResetState();
+    void onGpsStatusChanged(int index);
+    void onGpsPositionChanged();
+    void onGpsAutoToggled(bool enabled);
+    void onGpsSendNow();
     void refreshStateLabels();
     void onTelemetryGenerated(double temperatureC, double humidityPct, double lightLux, bool abnormal);
     void appendLog(const QString &direction, const QString &text, bool isError);
@@ -65,6 +70,18 @@ private:
     QCheckBox *m_abnormalCheck = nullptr;
     QPushButton *m_invalidFrameButton = nullptr;
     QPushButton *m_resetButton = nullptr;
+
+    QGroupBox *m_envStateGroup = nullptr;
+    QGroupBox *m_envDataGroup = nullptr;
+    QGroupBox *m_gpsGroup = nullptr;
+    QLabel *m_gpsStatusLabel = nullptr;
+    QLabel *m_gpsCoordLabel = nullptr;
+    QLabel *m_gpsSourceLabel = nullptr;
+    QComboBox *m_gpsStatusCombo = nullptr;
+    QDoubleSpinBox *m_gpsLatSpin = nullptr;
+    QDoubleSpinBox *m_gpsLonSpin = nullptr;
+    QCheckBox *m_gpsAutoCheck = nullptr;
+    QPushButton *m_gpsSendButton = nullptr;
 
     QPlainTextEdit *m_logView = nullptr;
 };

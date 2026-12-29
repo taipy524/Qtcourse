@@ -1,5 +1,6 @@
 ﻿[CmdletBinding()]
 param(
+    [string]$ListenHost = "192.168.43.4",
     [int]$Port = 45678,
     [string]$DataDir = "",
     [int]$Page = -1,
@@ -23,6 +24,7 @@ if (-not (Test-Path -LiteralPath $exe)) {
 }
 
 $argsList = @(
+    "--host", "$ListenHost",
     "--port", "$Port",
     "--heartbeat-timeout", "$HeartbeatTimeout",
     "--control-timeout", "$ControlTimeout",

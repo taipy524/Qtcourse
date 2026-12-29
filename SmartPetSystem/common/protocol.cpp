@@ -120,6 +120,11 @@ QJsonObject DeviceSnapshot::toJson() const
     feeder.insert(QStringLiteral("present"), hasFeeder);
     feeder.insert(QStringLiteral("capacity_g"), feederCapacityG);
     feeder.insert(QStringLiteral("stock_g"), feederStockG);
+    if (hasFeeder) {
+        feeder.insert(QStringLiteral("auto_mode"), feederAutoMode);
+        feeder.insert(QStringLiteral("auto_threshold_g"), feederAutoThresholdG);
+        feeder.insert(QStringLiteral("auto_add_g"), feederAutoAddG);
+    }
     object.insert(QStringLiteral("feeder"), feeder);
     return object;
 }
@@ -175,6 +180,43 @@ bool DeviceSnapshot::fromJson(const QJsonObject &object, DeviceSnapshot *out, QS
             *error = QStringLiteral("投喂器容量/余量超出合法范围");
         return false;
     }
+    if (feeder.contains(QStringLiteral("auto_mode"))) {
+        if (!feeder.value(QStringLiteral("auto_mode")).isBool()) {
+            if (error)
+                *error = QStringLiteral("feeder.auto_mode 必须是布尔值");
+            return false;
+        }
+        value.feederAutoMode = feeder.value(QStringLiteral("auto_mode")).toBool();
+    }
+    if (feeder.contains(QStringLiteral("auto_threshold_g"))) {
+        if (!isFiniteNumber(feeder.value(QStringLiteral("auto_threshold_g")), &value.feederAutoThresholdG)) {
+            if (error)
+                *error = QStringLiteral("feeder.auto_threshold_g 必须是数值");
+            return false;
+        }
+    }
+    if (feeder.contains(QStringLiteral("auto_add_g"))) {
+        if (!isFiniteNumber(feeder.value(QStringLiteral("auto_add_g")), &value.feederAutoAddG)) {
+            if (error)
+                *error = QStringLiteral("feeder.auto_add_g 必须是数值");
+            return false;
+        }
+    }
+    if (value.feederAutoThresholdG < 0.0 || value.feederAutoAddG < 0.0
+        || value.feederAutoThresholdG > 5000.0 || value.feederAutoAddG > 5000.0) {
+        if (error)
+            *error = QStringLiteral("自动补粮阈值/补粮量超出合法范围");
+        return false;
+    }
+    if (value.feederAutoMode) {
+        if (!value.hasFeeder || value.feederAutoThresholdG <= 0.0 || value.feederAutoAddG <= 0.0
+            || value.feederAutoThresholdG > value.feederCapacityG + 1e-6
+            || value.feederAutoAddG > value.feederCapacityG + 1e-6) {
+            if (error)
+                *error = QStringLiteral("自动补粮规则需要有效投喂器，且阈值/补粮量不超过容量");
+            return false;
+        }
+    }
     if (out)
         *out = value;
     return true;
@@ -195,7 +237,7 @@ bool validateHelloPayload(const QJsonObject &payload, QString *error)
     }
     const QString role = payload.value(QStringLiteral("role")).toString();
     if (role != QStringLiteral("all_in_one") && role != QStringLiteral("environment_hub")
-        && role != QStringLiteral("feeder")) {
+        && role != QStringLiteral("feeder") && role != QStringLiteral("gps_tracker")) {
         if (error)
             *error = QStringLiteral("未知设备角色: %1").arg(role);
         return false;
@@ -245,6 +287,72 @@ bool validateTelemetryPayload(const QJsonObject &payload, TelemetryData *out, QS
             *error = QStringLiteral("光照超出合理范围 [0, 200000] lx: %1").arg(value.lightLux);
         return false;
     }
+    if (out)
+        *out = value;
+    return true;
+}
+
+bool validateGpsPayload(const QJsonObject &payload, GpsData *out, QString *error)
+{
+    const auto fail = [error](const QString &message) {
+        if (error)
+            *error = message;
+        return false;
+    };
+    GpsData value;
+    const QJsonValue validValue = payload.value(QStringLiteral("valid"));
+    if (!validValue.isBool())
+        return fail(QStringLiteral("gps.valid 必须是布尔值"));
+    value.valid = validValue.toBool();
+
+    const QJsonValue statusValue = payload.value(QStringLiteral("status"));
+    if (!statusValue.isString())
+        return fail(QStringLiteral("gps.status 必须是字符串"));
+    value.status = statusValue.toString();
+
+    const auto optionalNullOrAbsent = [&payload](const QString &key) {
+        return !payload.contains(key) || payload.value(key).isNull();
+    };
+
+    if (value.valid) {
+        if (value.status != QStringLiteral("fixed"))
+            return fail(QStringLiteral("gps valid=true 时 status 必须为 fixed"));
+        if (!isFiniteNumber(payload.value(QStringLiteral("latitude")), &value.latitude)
+            || !isFiniteNumber(payload.value(QStringLiteral("longitude")), &value.longitude))
+            return fail(QStringLiteral("gps 有效定位缺少有限的 latitude/longitude"));
+        if (value.latitude < -90.0 || value.latitude > 90.0)
+            return fail(QStringLiteral("gps.latitude 超出范围 [-90, 90]"));
+        if (value.longitude < -180.0 || value.longitude > 180.0)
+            return fail(QStringLiteral("gps.longitude 超出范围 [-180, 180]"));
+        // (0,0) is a legal geographic coordinate; validity is determined by
+        // the fix status/valid flag, never by coordinate zero checks.
+    } else {
+        if (value.status != QStringLiteral("searching") && value.status != QStringLiteral("no_fix")
+            && value.status != QStringLiteral("unavailable"))
+            return fail(QStringLiteral("gps valid=false 时 status 必须为 searching/no_fix/unavailable"));
+        if (!optionalNullOrAbsent(QStringLiteral("latitude"))
+            || !optionalNullOrAbsent(QStringLiteral("longitude")))
+            return fail(QStringLiteral("gps valid=false 时不得携带数值 latitude/longitude"));
+        if (!optionalNullOrAbsent(QStringLiteral("altitude_m"))
+            || !optionalNullOrAbsent(QStringLiteral("satellites")))
+            return fail(QStringLiteral("gps valid=false 时不得携带数值 altitude_m/satellites"));
+    }
+
+    if (!optionalNullOrAbsent(QStringLiteral("altitude_m"))) {
+        if (!isFiniteNumber(payload.value(QStringLiteral("altitude_m")), &value.altitudeM))
+            return fail(QStringLiteral("gps.altitude_m 必须是有限数值"));
+        value.hasAltitudeM = true;
+    }
+    if (!optionalNullOrAbsent(QStringLiteral("satellites"))) {
+        double satellitesValue = 0.0;
+        if (!isFiniteNumber(payload.value(QStringLiteral("satellites")), &satellitesValue)
+            || std::floor(satellitesValue) != satellitesValue
+            || satellitesValue < 0.0 || satellitesValue > 1024.0)
+            return fail(QStringLiteral("gps.satellites 必须是 [0, 1024] 内的整数"));
+        value.hasSatellites = true;
+        value.satellites = static_cast<int>(satellitesValue);
+    }
+
     if (out)
         *out = value;
     return true;
@@ -390,6 +498,19 @@ bool validateCommandPayload(const QJsonObject &payload, QString *error)
         double amount = 0.0;
         if (!isFiniteNumber(params.value(QStringLiteral("amount_g")), &amount) || amount <= 0.0 || amount > 5000.0)
             return fail(QStringLiteral("refill.amount_g 必须是 (0, 5000] 内的数值"));
+        return true;
+    }
+    if (command == QStringLiteral("set_feeder_auto")) {
+        if (!params.value(QStringLiteral("enabled")).isBool())
+            return fail(QStringLiteral("set_feeder_auto 需要布尔参数 enabled"));
+        double threshold = 0.0;
+        double add = 0.0;
+        if (!isFiniteNumber(params.value(QStringLiteral("threshold_g")), &threshold)
+            || threshold <= 0.0 || threshold > 5000.0)
+            return fail(QStringLiteral("set_feeder_auto.threshold_g 必须是 (0, 5000] 内的数值"));
+        if (!isFiniteNumber(params.value(QStringLiteral("add_g")), &add)
+            || add <= 0.0 || add > 5000.0)
+            return fail(QStringLiteral("set_feeder_auto.add_g 必须是 (0, 5000] 内的数值"));
         return true;
     }
     return fail(QStringLiteral("未知命令: %1").arg(command));

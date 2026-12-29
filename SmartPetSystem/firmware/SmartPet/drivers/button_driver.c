@@ -39,10 +39,18 @@ SpHwStatus sp_button_init(void)
         return SP_HW_OK;
     }
 
-    IoTGpioInit(SP_BUTTON_GPIO);
-    IoTGpioSetFunc(SP_BUTTON_GPIO, IOT_GPIO_FUNC_GPIO_3_GPIO);
-    IoTGpioSetDir(SP_BUTTON_GPIO, IOT_GPIO_DIR_IN);
-    IoTGpioSetPull(SP_BUTTON_GPIO, IOT_GPIO_PULL_UP);
+    if (IoTGpioInit(SP_BUTTON_GPIO) != IOT_SUCCESS) {
+        return SP_HW_ERR_GPIO;
+    }
+    if (IoTGpioSetFunc(SP_BUTTON_GPIO, IOT_GPIO_FUNC_GPIO_3_GPIO) != IOT_SUCCESS) {
+        return SP_HW_ERR_GPIO;
+    }
+    if (IoTGpioSetDir(SP_BUTTON_GPIO, IOT_GPIO_DIR_IN) != IOT_SUCCESS) {
+        return SP_HW_ERR_GPIO;
+    }
+    if (IoTGpioSetPull(SP_BUTTON_GPIO, IOT_GPIO_PULL_UP) != IOT_SUCCESS) {
+        return SP_HW_ERR_GPIO;
+    }
 
     g_candidate = 1;
     g_candidateCount = 0;

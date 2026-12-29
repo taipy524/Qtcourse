@@ -15,6 +15,19 @@
 #include "sht30_driver.h"
 
 static SpDeviceState g_state;
+static osMutexId_t g_initMutex = NULL;
+
+SpHwStatus sp_device_init_guard_init(void)
+{
+    if (g_initMutex != NULL) {
+        return SP_HW_OK;
+    }
+    g_initMutex = osMutexNew(NULL);
+    if (g_initMutex == NULL) {
+        return SP_HW_ERR_INIT_SYNC;
+    }
+    return SP_HW_OK;
+}
 
 static uint32_t sp_device_tick_ms(void)
 {
@@ -33,8 +46,19 @@ SpHwStatus sp_device_init(void)
     SpHwStatus lightStatus;
     SpHwStatus motorStatus;
     SpHwStatus buttonStatus;
+    SpHwStatus status;
+
+    if (g_initMutex == NULL) {
+        return SP_HW_ERR_INIT_SYNC;
+    }
+    if (osMutexAcquire(g_initMutex, osWaitForever) != osOK) {
+        return SP_HW_ERR_INIT_SYNC;
+    }
 
     if (g_state.initialized) {
+        if (osMutexRelease(g_initMutex) != osOK) {
+            return SP_HW_ERR_INIT_SYNC;
+        }
         return SP_HW_OK;
     }
 
@@ -47,18 +71,34 @@ SpHwStatus sp_device_init(void)
     g_state.motorStatus = motorStatus;
     g_state.buttonStatus = buttonStatus;
 
-    if (busStatus != SP_HW_OK) {
-        g_state.initStatus = busStatus;
-        g_state.initialized = 0;
-        return busStatus;
+    status = busStatus;
+    if (status == SP_HW_OK) {
+        status = lightStatus;
+    }
+    if (status == SP_HW_OK) {
+        status = motorStatus;
+    }
+    if (status == SP_HW_OK) {
+        status = buttonStatus;
     }
 
-    g_state.initialized = 1;
-    g_state.initStatus = SP_HW_OK;
-    g_state.sampleValid = 0;
-    g_state.sht30Status = SP_HW_ERR_SHT30_COMM;
-    g_state.bh1750Status = SP_HW_ERR_BH1750_COMM;
-    return SP_HW_OK;
+    if (status != SP_HW_OK) {
+        g_state.initStatus = status;
+        g_state.initialized = 0;
+    } else {
+        g_state.initialized = 1;
+        g_state.initStatus = SP_HW_OK;
+        g_state.sampleValid = 0;
+        g_state.sht30Status = SP_HW_ERR_SHT30_COMM;
+        g_state.bh1750Status = SP_HW_ERR_BH1750_COMM;
+    }
+
+    if (osMutexRelease(g_initMutex) != osOK) {
+        g_state.initialized = 0;
+        g_state.initStatus = SP_HW_ERR_INIT_SYNC;
+        return SP_HW_ERR_INIT_SYNC;
+    }
+    return status;
 }
 
 SpHwStatus sp_device_read_sample(SpEnvironmentSample *sample)

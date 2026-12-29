@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SmartPet 宠物定位地图</title>
+  <link rel="stylesheet" href="leaflet/leaflet.css">
+  <link rel="stylesheet" href="map.css">
+</head>
+<body>
+  <div id="map" aria-label="宠物定位地图"></div>
+  <div id="map-overlay">
+    <div id="map-status" class="map-pill">地图初始化中…</div>
+    <div id="map-legend" class="map-legend">
+      <span class="dot current"></span>当前有效位置
+      <span class="dot history"></span>上次有效位置（历史）
+      <span class="line"></span>历史轨迹
+    </div>
+  </div>
+  <script src="leaflet/leaflet.js"></script>
+  <script src="map.js"></script>
+</body>
+</html>

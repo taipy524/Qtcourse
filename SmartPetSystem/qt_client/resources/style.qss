@@ -10,30 +10,41 @@ QFrame#sidebar {
     background: #0f172a;
     border: none;
 }
+QWidget#feedingPage QGroupBox {
+    margin-top: 26px;
+    padding-top: 10px;
+}
+QWidget#feedingPage QGroupBox::title {
+    subcontrol-origin: margin;
+    subcontrol-position: top left;
+    left: 12px;
+    padding: 0 6px;
+}
 QLabel#brandTitle {
     color: #ffffff;
-    font-size: 24px;
+    font-size: 26px;
     font-weight: 700;
 }
 QLabel#brandSubtitle {
     color: #94a3b8;
-    font-size: 12px;
-    line-height: 150%;
+    font-size: 13px;
 }
 QLabel#sideNote {
     color: #94a3b8;
-    font-size: 11px;
+    font-size: 12px;
 }
 QListWidget#navList {
     background: transparent;
     border: none;
     outline: none;
+    font-size: 15px;
 }
 QListWidget#navList::item {
     color: #cbd5e1;
-    padding: 11px 10px;
+    padding: 12px 14px;
     border-radius: 6px;
     margin: 1px 0;
+    min-height: 24px;
 }
 QListWidget#navList::item:selected {
     background: #2563eb;
@@ -94,6 +105,15 @@ QLabel#chipLabel {
     padding: 5px 10px;
     font-size: 12px;
 }
+QWidget#gpsMapErrorPanel {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+}
+QLabel#gpsMapError {
+    color: #475569;
+    font-size: 13px;
+}
 QLabel#detailBox {
     background: #ffffff;
     border: 1px solid #e2e8f0;
@@ -127,17 +147,17 @@ QGroupBox {
     background: #ffffff;
     border: 1px solid #e2e8f0;
     border-radius: 8px;
-    margin-top: 11px;
-    padding-top: 10px;
-    padding-left: 6px;
-    padding-right: 6px;
+    margin-top: 16px;
+    padding-top: 14px;
+    padding-left: 10px;
+    padding-right: 10px;
     color: #0f172a;
 }
 QGroupBox::title {
     subcontrol-origin: margin;
     subcontrol-position: top left;
     left: 12px;
-    padding: 0 5px;
+    padding: 0 6px;
     color: #0f172a;
     font-weight: 600;
 }
@@ -194,9 +214,9 @@ QPushButton#primaryButton:hover {
     background: #1d4ed8;
 }
 QPushButton#primaryButton:disabled {
-    background: #bfdbfe;
-    border-color: #bfdbfe;
-    color: #eff6ff;
+    background: #e2e8f0;
+    border-color: #cbd5e1;
+    color: #475569;
 }
 QPushButton#dangerButton {
     color: #b91c1c;

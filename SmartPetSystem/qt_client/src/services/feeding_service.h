@@ -36,16 +36,19 @@ public:
     double lowStockThreshold() const;
     bool setLowStockThreshold(double thresholdG, QString *error = nullptr);
     FeederState currentFeederState() const;
+    QString feederDeviceId() const;
 
     QVector<FeedingRecord> recordsForDate(const QDate &date, int petId = 0, int limit = 5000) const;
     FeedingStats statsForDate(const QDate &date, int petId = 0) const;
 
     SubmitOutcome manualFeed(int petId, double weightG);
     SubmitOutcome startRefill(double amountG);
+    SubmitOutcome setFeederAuto(bool enabled, double thresholdG, double addG);
     void processSchedulesAt(const QDateTime &localNow);
-    bool isBusy() const { return m_pendingFeedCount > 0 || m_pendingRefillCount > 0; }
+    bool isBusy() const { return m_pendingFeedCount > 0 || m_pendingRefillCount > 0 || m_pendingFeederConfigCount > 0; }
     int pendingFeedCount() const { return m_pendingFeedCount; }
     int pendingRefillCount() const { return m_pendingRefillCount; }
+    int pendingFeederConfigCount() const { return m_pendingFeederConfigCount; }
 
     void refreshAfterPetChange();
 
@@ -68,7 +71,6 @@ private:
     bool validatePlan(FeedingPlan *plan, QString *error) const;
     void evaluateLowStock(const QString &deviceId);
     void reportFeedFailure(const FeedingRecord &record, const QString &detail);
-    QString primaryDeviceId() const;
 
     FeedingRepository *m_feedingRepository = nullptr;
     PetRepository *m_petRepository = nullptr;
@@ -80,6 +82,7 @@ private:
     QSet<QString> m_handledScheduleKeys;
     int m_pendingFeedCount = 0;
     int m_pendingRefillCount = 0;
+    int m_pendingFeederConfigCount = 0;
 };
 
 } // namespace smartpet

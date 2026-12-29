@@ -36,8 +36,6 @@ private:
     QLabel *m_listenEndpoint = nullptr;
     QPushButton *m_listenButton = nullptr;
     QLabel *m_deviceName = nullptr;
-    QLabel *m_deviceId = nullptr;
-    QLabel *m_deviceRole = nullptr;
     QLabel *m_transportState = nullptr;
     QLabel *m_onlineState = nullptr;
     QLabel *m_sourceState = nullptr;

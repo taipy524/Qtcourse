@@ -17,6 +17,7 @@ typedef enum {
     SP_HW_ERR_BH1750_COMM = 6,
     SP_HW_ERR_BH1750_RANGE = 7,
     SP_HW_ERR_I2C_COMM = 8,
+    SP_HW_ERR_INIT_SYNC = 9,
 } SpHwStatus;
 
 typedef enum {

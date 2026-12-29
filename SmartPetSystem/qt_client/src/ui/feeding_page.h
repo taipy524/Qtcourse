@@ -7,6 +7,7 @@
 
 #include <QWidget>
 
+class QCheckBox;
 class QComboBox;
 class QDateEdit;
 class QDoubleSpinBox;
@@ -39,6 +40,7 @@ private slots:
     void togglePlan();
     void feedNow();
     void refillNow();
+    void applyFeederAuto();
     void saveLowThreshold();
     void onFeedingPending(const QString &requestId, const QString &command, const QString &message);
     void onFeedingFinished(const smartpet::CommandResult &result);
@@ -76,15 +78,21 @@ private:
     QLabel *m_feederOnlineLabel = nullptr;
     QLabel *m_stockLabel = nullptr;
     QLabel *m_capacityLabel = nullptr;
-    QLabel *m_feederSourceLabel = nullptr;
     QProgressBar *m_stockBar = nullptr;
+    QLabel *m_autoStateLabel = nullptr;
+    QCheckBox *m_feederAutoCheck = nullptr;
+    QDoubleSpinBox *m_autoThresholdSpin = nullptr;
+    QDoubleSpinBox *m_autoAddSpin = nullptr;
+    QPushButton *m_applyAutoButton = nullptr;
     QDoubleSpinBox *m_lowThresholdSpin = nullptr;
     QDoubleSpinBox *m_feedWeightSpin = nullptr;
     QDoubleSpinBox *m_refillSpin = nullptr;
     QPushButton *m_feedButton = nullptr;
     QPushButton *m_refillButton = nullptr;
     QPushButton *m_saveThresholdButton = nullptr;
+    QLabel *m_feedHint = nullptr;
     QLabel *m_feedbackLabel = nullptr;
+    bool m_autoDirty = false;
 };
 
 } // namespace smartpet

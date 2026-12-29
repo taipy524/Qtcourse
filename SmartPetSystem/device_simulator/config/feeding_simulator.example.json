@@ -1,0 +1,15 @@
+{
+  "host": "192.168.43.4",
+  "port": 45678,
+  "device_id": "sim-feeder-001",
+  "device_name": "智能投喂器模拟器",
+  "model": "Virtual Smart Feeder (Stage 1 Simulator)",
+  "firmware_version": "1.0.0-sim-feeder",
+  "heartbeat_interval_ms": 2000,
+  "capacity_g": 500.0,
+  "initial_stock_g": 350.0,
+  "auto_threshold_g": 100.0,
+  "auto_add_g": 100.0,
+  "auto_check_interval_ms": 500,
+  "persist": true
+}

@@ -1,0 +1,90 @@
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+  background: #e2e8f0;
+}
+#map {
+  width: 100%;
+  height: 100%;
+  background: #dbeafe;
+}
+#map-overlay {
+  position: absolute;
+  top: 10px;
+  left: 52px;
+  z-index: 800;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  pointer-events: none;
+}
+.map-pill {
+  background: rgba(15, 23, 42, 0.86);
+  color: #e2e8f0;
+  border-radius: 14px;
+  padding: 5px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.25);
+}
+.map-pill.online-fixed {
+  background: rgba(22, 101, 52, 0.9);
+  color: #dcfce7;
+}
+.map-pill.online-searching,
+.map-pill.online-no_fix {
+  background: rgba(146, 64, 14, 0.9);
+  color: #fef3c7;
+}
+.map-pill.offline {
+  background: rgba(127, 29, 29, 0.9);
+  color: #fee2e2;
+}
+.map-legend {
+  background: rgba(255, 255, 255, 0.92);
+  color: #334155;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 11px;
+  line-height: 1.7;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.12);
+}
+.map-legend .dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  margin: 0 4px 0 8px;
+  vertical-align: middle;
+}
+.map-legend .dot:first-child {
+  margin-left: 0;
+}
+.map-legend .dot.current {
+  background: #2563eb;
+}
+.map-legend .dot.history {
+  background: #94a3b8;
+  border: 2px solid #64748b;
+  box-sizing: border-box;
+}
+.map-legend .line {
+  display: inline-block;
+  width: 16px;
+  height: 3px;
+  background: #2563eb;
+  margin: 0 4px 0 8px;
+  vertical-align: middle;
+}
+.leaflet-control-attribution {
+  font-size: 11px;
+}
+.leaflet-control-attribution a {
+  color: #1d4ed8;
+}

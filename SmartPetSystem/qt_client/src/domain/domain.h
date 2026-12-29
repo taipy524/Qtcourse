@@ -87,6 +87,41 @@ struct EnvSample
     QString source;
 };
 
+// A persisted valid GPS sample (gps_location only stores valid == true rows).
+struct GpsSample
+{
+    int id = 0;
+    QString deviceId;
+    bool valid = true;
+    double latitude = 0.0;
+    double longitude = 0.0;
+    QString deviceTimestamp;
+    QString receivedAt;
+    QString source;
+};
+
+// Runtime state maintained by GpsService for one gps_tracker device.
+struct GpsDeviceState
+{
+    QString deviceId;
+    QString deviceName;
+    bool transportConnected = false;
+    bool online = false;
+    QString fixStatus = QStringLiteral("unavailable"); // fixed | searching | no_fix | unavailable
+    bool valid = false;                                // current realtime fix only
+    double latitude = 0.0;                             // meaningful only when valid == true
+    double longitude = 0.0;                            // meaningful only when valid == true
+    bool hasLastValid = false;                         // history restored from DB or latest valid sample
+    double lastValidLatitude = 0.0;
+    double lastValidLongitude = 0.0;
+    QString lastValidReceivedAt;
+    QString lastValidDeviceTimestamp;
+    QString lastMessageAt;
+    QString lastError;
+    QString source;
+    QString updatedAt;
+};
+
 struct ControlLogEntry
 {
     int id = 0;
@@ -180,8 +215,11 @@ struct EnvStats
     double avgLight = 0.0;
 };
 
+bool isGpsTrackerRole(const QString &role);
+bool isEnvironmentRole(const QString &role);
 QString sourceDisplayName(const QString &source);
 QString deviceRoleDisplayName(const QString &role);
+QString gpsStatusDisplayName(const QString &status);
 QString commandDisplayName(const QString &command);
 QString triggerDisplayName(const QString &trigger);
 QString commandStatusDisplayName(const QString &status);

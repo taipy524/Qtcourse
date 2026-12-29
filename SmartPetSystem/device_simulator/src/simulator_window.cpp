@@ -21,12 +21,27 @@
 
 namespace smartpet {
 
+namespace {
+
+QString gpsStatusDisplay(const QString &status)
+{
+    if (status == QStringLiteral("fixed")) return QStringLiteral("已定位");
+    if (status == QStringLiteral("searching")) return QStringLiteral("搜索卫星");
+    if (status == QStringLiteral("no_fix")) return QStringLiteral("暂无有效定位");
+    if (status == QStringLiteral("unavailable")) return QStringLiteral("定位不可用");
+    return status;
+}
+
+} // namespace
+
 SimulatorWindow::SimulatorWindow(SimulatorEngine *engine, SimulatorConnection *connection, QWidget *parent)
     : QWidget(parent)
     , m_engine(engine)
     , m_connection(connection)
 {
-    setWindowTitle(QStringLiteral("智能宠物设备模拟器（独立进程）"));
+    const bool gpsMode = engine->isGpsMode();
+    setWindowTitle(gpsMode ? QStringLiteral("智能宠物设备模拟器（GPS 模拟模式，source=simulation）")
+                           : QStringLiteral("智能宠物设备模拟器（独立进程）"));
     resize(980, 760);
 
     auto *root = new QVBoxLayout(this);
@@ -55,6 +70,7 @@ SimulatorWindow::SimulatorWindow(SimulatorEngine *engine, SimulatorConnection *c
 
     // State group
     auto *stateGroup = new QGroupBox(QStringLiteral("模拟设备状态（设备端权威状态）"), this);
+    m_envStateGroup = stateGroup;
     auto *stateLayout = new QGridLayout(stateGroup);
     m_modeLabel = new QLabel(stateGroup);
     m_lightLabel = new QLabel(stateGroup);
@@ -75,10 +91,59 @@ SimulatorWindow::SimulatorWindow(SimulatorEngine *engine, SimulatorConnection *c
     stateLayout->setColumnStretch(3, 1);
     root->addWidget(stateGroup);
 
+    // Optional GPS simulator group (visible only when role == gps_tracker).
+    m_gpsGroup = new QGroupBox(QStringLiteral("GPS 模拟设备（独立 gps_tracker 角色，source=simulation）"), this);
+    auto *gpsLayout = new QGridLayout(m_gpsGroup);
+    m_gpsStatusLabel = new QLabel(m_gpsGroup);
+    m_gpsStatusLabel->setStyleSheet(QStringLiteral("font-weight: 600; color: #0f172a;"));
+    m_gpsCoordLabel = new QLabel(m_gpsGroup);
+    m_gpsSourceLabel = new QLabel(QStringLiteral("数据来源固定为 simulation，不伪装 hardware"), m_gpsGroup);
+    m_gpsSourceLabel->setStyleSheet(QStringLiteral("color: #64748b; font-size: 12px;"));
+    m_gpsStatusCombo = new QComboBox(m_gpsGroup);
+    m_gpsStatusCombo->addItem(QStringLiteral("已定位 (fixed)"), QStringLiteral("fixed"));
+    m_gpsStatusCombo->addItem(QStringLiteral("搜索卫星 (searching)"), QStringLiteral("searching"));
+    m_gpsStatusCombo->addItem(QStringLiteral("暂无有效定位 (no_fix)"), QStringLiteral("no_fix"));
+    m_gpsStatusCombo->addItem(QStringLiteral("定位不可用 (unavailable)"), QStringLiteral("unavailable"));
+    const int statusIndex = m_gpsStatusCombo->findData(engine->gpsFixStatus());
+    m_gpsStatusCombo->setCurrentIndex(statusIndex >= 0 ? statusIndex : 1);
+    m_gpsLatSpin = new QDoubleSpinBox(m_gpsGroup);
+    m_gpsLatSpin->setRange(-90.0, 90.0);
+    m_gpsLatSpin->setDecimals(6);
+    m_gpsLatSpin->setSingleStep(0.0001);
+    m_gpsLatSpin->setSuffix(QStringLiteral("°"));
+    m_gpsLatSpin->setValue(engine->gpsLatitude());
+    m_gpsLonSpin = new QDoubleSpinBox(m_gpsGroup);
+    m_gpsLonSpin->setRange(-180.0, 180.0);
+    m_gpsLonSpin->setDecimals(6);
+    m_gpsLonSpin->setSingleStep(0.0001);
+    m_gpsLonSpin->setSuffix(QStringLiteral("°"));
+    m_gpsLonSpin->setValue(engine->gpsLongitude());
+    m_gpsAutoCheck = new QCheckBox(QStringLiteral("固定模式下自动移动位置（连续轨迹）"), m_gpsGroup);
+    m_gpsAutoCheck->setChecked(engine->gpsAutoUpdate());
+    m_gpsAutoCheck->setToolTip(QStringLiteral("勾选后，fixed 状态下每个 GPS 周期按配置步长更新经纬度；取消后重复发送固定坐标"));
+    m_gpsSendButton = new QPushButton(QStringLiteral("立即发送 GPS 状态"), m_gpsGroup);
+    m_gpsSendButton->setObjectName(QStringLiteral("primaryButton"));
+    gpsLayout->addWidget(m_gpsStatusLabel, 0, 0, 1, 4);
+    gpsLayout->addWidget(m_gpsCoordLabel, 1, 0, 1, 4);
+    gpsLayout->addWidget(m_gpsSourceLabel, 2, 0, 1, 4);
+    gpsLayout->addWidget(new QLabel(QStringLiteral("定位状态"), m_gpsGroup), 3, 0);
+    gpsLayout->addWidget(m_gpsStatusCombo, 3, 1);
+    gpsLayout->addWidget(new QLabel(QStringLiteral("纬度"), m_gpsGroup), 3, 2);
+    gpsLayout->addWidget(m_gpsLatSpin, 3, 3);
+    gpsLayout->addWidget(new QLabel(QStringLiteral("经度"), m_gpsGroup), 4, 0);
+    gpsLayout->addWidget(m_gpsLonSpin, 4, 1);
+    gpsLayout->addWidget(m_gpsAutoCheck, 4, 2, 1, 2);
+    gpsLayout->addWidget(m_gpsSendButton, 5, 0, 1, 2);
+    gpsLayout->setColumnStretch(3, 1);
+    m_gpsGroup->setVisible(gpsMode);
+    root->addWidget(m_gpsGroup);
+    stateGroup->setVisible(!gpsMode);
+
     auto *middle = new QHBoxLayout();
 
     // Simulation data group
     auto *dataGroup = new QGroupBox(QStringLiteral("遥测数据源（固定种子，可重复）"), this);
+    m_envDataGroup = dataGroup;
     auto *dataLayout = new QGridLayout(dataGroup);
     m_overrideCheck = new QCheckBox(QStringLiteral("手动固定遥测值"), dataGroup);
     m_overrideCheck->setToolTip(QStringLiteral("勾选后按下方固定值发送，适合验证阈值与回差；不勾选则围绕基准值小范围随机波动"));
@@ -107,6 +172,7 @@ SimulatorWindow::SimulatorWindow(SimulatorEngine *engine, SimulatorConnection *c
     dataLayout->addWidget(m_lightSpin, 3, 1);
     dataLayout->addWidget(m_sendTelemetryButton, 4, 0, 1, 2);
     middle->addWidget(dataGroup, 1);
+    dataGroup->setVisible(!gpsMode);
 
     // Fault injection group
     auto *faultGroup = new QGroupBox(QStringLiteral("可控故障注入"), this);
@@ -164,6 +230,11 @@ SimulatorWindow::SimulatorWindow(SimulatorEngine *engine, SimulatorConnection *c
     connect(m_abnormalCheck, &QCheckBox::toggled, engine, &SimulatorEngine::setAbnormalTelemetry);
     connect(m_invalidFrameButton, &QPushButton::clicked, this, &SimulatorWindow::onSendInvalidFrame);
     connect(m_resetButton, &QPushButton::clicked, this, &SimulatorWindow::onResetState);
+    connect(m_gpsStatusCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &SimulatorWindow::onGpsStatusChanged);
+    connect(m_gpsLatSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &SimulatorWindow::onGpsPositionChanged);
+    connect(m_gpsLonSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &SimulatorWindow::onGpsPositionChanged);
+    connect(m_gpsAutoCheck, &QCheckBox::toggled, this, &SimulatorWindow::onGpsAutoToggled);
+    connect(m_gpsSendButton, &QPushButton::clicked, this, &SimulatorWindow::onGpsSendNow);
 
     refreshStateLabels();
     onTelemetryGenerated(engine->config().baseTemperatureC, engine->config().baseHumidityPct,
@@ -250,7 +321,47 @@ void SimulatorWindow::onResetState()
     m_tempSpin->setValue(m_engine->config().baseTemperatureC);
     m_humiditySpin->setValue(m_engine->config().baseHumidityPct);
     m_lightSpin->setValue(m_engine->config().baseLightLux);
+    if (m_engine->isGpsMode()) {
+        const QSignalBlocker b8(m_gpsStatusCombo);
+        const QSignalBlocker b9(m_gpsLatSpin);
+        const QSignalBlocker b10(m_gpsLonSpin);
+        const QSignalBlocker b11(m_gpsAutoCheck);
+        const int index = m_gpsStatusCombo->findData(m_engine->gpsFixStatus());
+        m_gpsStatusCombo->setCurrentIndex(index >= 0 ? index : 1);
+        m_gpsLatSpin->setValue(m_engine->gpsLatitude());
+        m_gpsLonSpin->setValue(m_engine->gpsLongitude());
+        m_gpsAutoCheck->setChecked(m_engine->gpsAutoUpdate());
+    }
     refreshStateLabels();
+}
+
+void SimulatorWindow::onGpsStatusChanged(int index)
+{
+    if (!m_engine->isGpsMode() || index < 0)
+        return;
+    m_engine->setGpsFixStatus(m_gpsStatusCombo->itemData(index).toString());
+    m_engine->sendGpsNow();
+    refreshStateLabels();
+}
+
+void SimulatorWindow::onGpsPositionChanged()
+{
+    if (!m_engine->isGpsMode())
+        return;
+    m_engine->setGpsPosition(m_gpsLatSpin->value(), m_gpsLonSpin->value());
+    refreshStateLabels();
+}
+
+void SimulatorWindow::onGpsAutoToggled(bool enabled)
+{
+    if (!m_engine->isGpsMode())
+        return;
+    m_engine->setGpsAutoUpdate(enabled);
+}
+
+void SimulatorWindow::onGpsSendNow()
+{
+    m_engine->sendGpsNow();
 }
 
 void SimulatorWindow::refreshStateLabels()
@@ -261,6 +372,15 @@ void SimulatorWindow::refreshStateLabels()
     m_stockLabel->setText(QStringLiteral("%1 / %2 g（软件模拟）")
                               .arg(m_engine->stockG(), 0, 'f', 1)
                               .arg(m_engine->capacityG(), 0, 'f', 1));
+    if (m_engine->isGpsMode() && m_gpsStatusLabel) {
+        const QString status = m_engine->gpsFixStatus();
+        m_gpsStatusLabel->setText(QStringLiteral("定位状态：%1 (%2)  ·  周期 %3 ms")
+                                      .arg(gpsStatusDisplay(status), status)
+                                      .arg(m_engine->config().gpsIntervalMs));
+        m_gpsCoordLabel->setText(QStringLiteral("当前模拟坐标：纬度 %1°，经度 %2°")
+                                     .arg(m_engine->gpsLatitude(), 0, 'f', 6)
+                                     .arg(m_engine->gpsLongitude(), 0, 'f', 6));
+    }
 }
 
 void SimulatorWindow::onTelemetryGenerated(double temperatureC, double humidityPct, double lightLux, bool abnormal)

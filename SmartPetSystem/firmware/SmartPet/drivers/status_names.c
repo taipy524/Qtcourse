@@ -16,6 +16,7 @@ const char *sp_hw_status_name(SpHwStatus status)
         case SP_HW_ERR_BH1750_COMM: return "BH1750_COMM";
         case SP_HW_ERR_BH1750_RANGE: return "BH1750_RANGE";
         case SP_HW_ERR_I2C_COMM: return "I2C_COMM";
+        case SP_HW_ERR_INIT_SYNC: return "INIT_SYNC";
         default: return "UNKNOWN";
     }
 }

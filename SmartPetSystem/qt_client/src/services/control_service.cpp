@@ -127,6 +127,9 @@ void ControlService::onStateChangedByDevice(const QString &deviceId, const QStri
 
 void ControlService::onDeviceWentOffline(const QString &deviceId, const QString &reason)
 {
+    // GPS trackers are not controllable environment devices; their offline state is owned by GpsService.
+    if (m_deviceService->isGpsDevice(deviceId))
+        return;
     const DeviceService::DeviceState state = m_deviceService->state(deviceId);
     m_alarmService->raiseCondition(QStringLiteral("device_offline:%1").arg(deviceId),
                                    QStringLiteral("device_offline"), QStringLiteral("设备离线"),
@@ -136,6 +139,8 @@ void ControlService::onDeviceWentOffline(const QString &deviceId, const QString 
 
 void ControlService::onDeviceWentOnline(const QString &deviceId)
 {
+    if (m_deviceService->isGpsDevice(deviceId))
+        return;
     m_alarmService->recoverCondition(QStringLiteral("device_offline:%1").arg(deviceId));
 }
 
